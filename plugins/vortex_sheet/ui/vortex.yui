@@ -1,0 +1,324 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    rect { bounds: [514, 13, 184, 30]; cornerRadius: 6; fill: palette.plot; stroke: palette.outline; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+component SkewDial : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property low: number = 0;
+    // Allow the full Hz range before the instance bindings initialise.
+    property high: number = 20000;
+    property reset: number = 0;
+    property unit: number = low == 100 && dial.value >= 1000 ? 1000 : 1;
+    property displayValue: string = low == 100 ? (unit == 1000 ? format ("%.1f kHz", dial.value / unit) : format ("%.0f Hz", dial.value)) :
+        (high == 2 ? format ("%.2f Hz", dial.value) : format ("%.2f ms", dial.value));
+    property midpoint: number = 50;
+    property exponent: number = log (0.5) / log ((midpoint - low) / (high - low));
+
+    Caption { bounds: [0, 0, root.width, 24]; text: root.caption; }
+    Slider {
+        id: dial; bounds: [(root.width - 72) / 2, 24, 72, 72];
+        title: root.caption; sliderType: rotaryVerticalDrag;
+        drawing: Precision; productTint: palette.vortexSheet;
+        maximum: root.high; minimum: root.low; defaultValue: root.reset; skew: root.exponent;
+        resetPosition: pow ((root.reset - root.low) / (root.high - root.low), root.exponent);
+        dragSensitivity: 72.0 / 160; fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value / root.unit, input * root.unit >= root.low && input * root.unit <= root.high ? input * root.unit : dial.value); }
+                           else if (e.key == "up" || e.key == "right" || e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.low + (root.high - root.low) * pow (clamp (
+                                    pow ((dial.value - root.low) / (root.high - root.low), root.exponent) +
+                                    (e.key == "up" || e.key == "right" ? 0.01 : -0.01), 0, 1), 1 / root.exponent));
+                           }
+    }
+    Label {
+        id: readout; bounds: [(root.width - 84) / 2, 100, 84, 32];
+        drawing: ValueBox; title: root.caption; text: root.displayValue; sizePt: 16;
+        wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value / root.unit, input * root.unit >= root.low && input * root.unit <= root.high ? input * root.unit : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value / root.unit, input * root.unit >= root.low && input * root.unit <= root.high ? input * root.unit : dial.value); }
+    }
+}
+
+
+drawing RotorSheet {
+    property field: number[];
+    property theta: number[];
+    property coherence: number[];
+    property charge: number[];
+    property unbound: number[];
+    property px: number[];
+    property py: number[];
+    property angle: number[];
+    property horizon: number[];
+    property limit: number = 0;
+    property ratio: number[];
+    property drive: number = 0;
+    property flash: boolean = false;
+    property still: boolean = false;
+    property economy: boolean = false;
+    let teal: palette.vortexSheet;
+    let pitch: 29;
+    let x0: 67.5;
+    let y0: 34.5;
+    rect { bounds: bounds; fill: palette.plot; }
+    circle { center: bounds.center; radius: 184; visible: ! economy;
+             fillGradient: radialGradient (teal.withAlpha (0.14), bounds.center, teal.withAlpha (0), 184); }
+    repeat j in 0 .. 10 {
+        let x: x0 + pitch * j;
+        let y: y0 + pitch * j;
+        line { from: [x, y0]; to: [x, y0 + 9 * pitch]; stroke: teal; strokeOpacity: 0.11; }
+        line { from: [x0, y]; to: [x0 + 9 * pitch, y]; stroke: teal; strokeOpacity: 0.11; }
+        let d: drive < 0 ? -1 : 1;
+        line { from: [x - 10 * d, 14]; to: [x + 8 * d, 14]; stroke: teal; strokeOpacity: abs (drive); }
+        polygon { center: [x + 8 * d, 14]; sides: 3; radius: 3; angle: drive < 0 ? 180deg : 0deg; fill: teal; fillOpacity: abs (drive); }
+    }
+    repeat i in 0 .. 100 {
+        let c: point (x0 + pitch * (i % 10), y0 + pitch * floor (i / 10));
+        let a: field[i] * 360deg;
+        let strength: coherence[i];
+        let r: 5 + 7 * strength;
+        let tip: polar (c, r, a);
+        line { from: c; to: polar (c, 14, theta[i] * 360deg); stroke: palette.focus; strokeOpacity: 0.32; visible: ! still && ! economy; }
+        group {
+            opacity: 0.34 + 0.66 * strength;
+            line { from: polar (c, r * 0.75, a + 180deg); to: tip; stroke: teal; strokeWidth: 2; cap: round; }
+            repeat side in 0 .. 2 {
+                line { from: tip; to: polar (tip, r * 0.56, a + (side == 0 ? 145deg : 215deg)); stroke: teal; strokeWidth: 2; cap: round; }
+            }
+        }
+    }
+    // A horizon can extend beyond the free boundary. Clip, never rescale.
+    clip {
+        bounds: bounds;
+        repeat k in 0 .. 6 {
+            let c: point (x0 + pitch * px[k], y0 + pitch * py[k]);
+            let r: pitch * horizon[k];
+            let a: angle[k] * 360deg;
+            let limited: ratio[k] < 1;
+            let ink: flash ? colors.white : (limited ? palette.threshold : palette.focus);
+            circle { center: c; radius: pitch * limit; stroke: palette.threshold; strokeOpacity: 0.29; dash: [4, 5]; visible: limited; }
+            circle { center: c; radius: r; stroke: ink; strokeWidth: flash ? 3 : 1.3; strokeOpacity: flash ? 1 : 0.66; }
+            line { from: polar (c, r, a); to: polar (c, r, a + 180deg); stroke: ink; strokeWidth: 1.6; }
+            repeat t in 0 .. 12 {
+                let tap: polar (c, r * (1 + t % 6) / 6, a + (t < 6 ? 0deg : 180deg));
+                line { from: polar (tap, 2.6, a + 90deg); to: polar (tap, 2.6, a - 90deg); stroke: ink; strokeWidth: 1.5; }
+            }
+            circle { center: c; radius: 4; fill: palette.plot; stroke: ink; strokeWidth: 2; }
+        }
+    }
+    repeat p in 0 .. 81 {
+        let c: point (x0 + pitch * (p % 9 + 0.5), y0 + pitch * (floor (p / 9) + 0.5));
+        let positive: charge[p] > 0;
+        let ink: positive ? teal : #ff7a6b;
+        group {
+            visible: charge[p] != 0;
+            circle { center: c; radius: 25; visible: ! economy;
+                     fillGradient: radialGradient (ink, c, ink.withAlpha (0), 25); }
+            circle { center: c; radius: 14; stroke: palette.text; strokeWidth: 1.5; visible: unbound[p] > 0; }
+            circle { center: c; radius: 10; fill: ink; stroke: palette.plot; strokeWidth: 1.5; }
+            arc { center: c; radius: 5; from: positive ? -90deg : -10deg; to: positive ? 190deg : 270deg; stroke: palette.onAccent; strokeWidth: 1.8; }
+            polygon { center: [c.x, c.y - 5]; sides: 3; radius: 3.4;
+                      angle: positive ? 180deg : 0deg; fill: palette.onAccent; }
+            circle { center: c; radius: 1.5; fill: palette.onAccent; }
+        }
+    }
+    repeat ch in 0 .. 2 {
+        text { bounds: [ch * 366, 9, 30, 24]; text: ch == 0 ? "L" : "R"; font: defaultFont.withHeight (14); fill: palette.textMuted; }
+    }
+}
+
+drawing Analysis {
+    property density: number[];
+    property bands: number[];
+    property hz: number[];
+    property plus: number = 0;
+    property minus: number = 0;
+    property free: number = 0;
+    property bond: number = 0;
+    property magnet: number = 0;
+    property stereo: number = 0;
+    let teal: palette.vortexSheet;
+    let small: defaultFont.withHeight (12);
+    let label: defaultFont.withHeight (14);
+    rect { bounds: [140, 0, 252, 59]; fill: palette.plot; }
+    repeat j in 0 .. 64 {
+        let x: 144 + 244 * j / 63;
+        vertex { at: [x, 55 - 51 * density[j]]; base: [x, 55]; stroke: teal; strokeWidth: 1.6; fill: teal; fillOpacity: 0.18; }
+    }
+    circle { center: [388, 55 - 51 * density[63]]; radius: 2.5; fill: palette.focus; }
+    repeat i in 0 .. 3 {
+        let x: 139 + 85 * i;
+        let ink: i == 0 ? teal : (i == 1 ? #ff7a6b : palette.text);
+        text { bounds: [x, 63, 84, 25]; text: format ("%.0f", [plus, minus, free][i]); font: defaultFont.withHeight (22); fill: ink; }
+        text { bounds: [x, 88, 84, 16]; text: ["Vortices", "Antivortices", "Free"][i]; font: small; fill: palette.textMuted; }
+    }
+    line { from: [0, 112]; to: [392, 112]; stroke: palette.outline; }
+    repeat row in 0 .. 3 {
+        let y: 131 + 24 * row;
+        let v: [bond, magnet, stereo][row];
+        let mid: row == 1 ? 118 : 226;
+        let endX: mid + v * (334 - mid);
+        text { bounds: [0, y - 10, 116, 20]; justification: centerLeft; text: ["Bond order", "Magnetisation", "Wet L/R"][row]; font: label; fill: palette.text; }
+        rect { bounds: [118, y - 3, 216, 6]; cornerRadius: 3; fill: palette.plot; }
+        rect { bounds: [min (mid, endX), y - 3, abs (endX - mid), 6]; fill: v < 0 ? palette.warning : teal; fillOpacity: row == 2 ? 0.45 : 1; }
+        line { from: [mid, y - 6]; to: [mid, y + 6]; stroke: palette.boundary; visible: row != 1; }
+        line { from: [endX, y - 7]; to: [endX, y + 7]; stroke: palette.focus; strokeWidth: 3; visible: row == 2; }
+        text { bounds: [338, y - 10, 54, 20]; text: format ("%+.2f", v); font: label; fill: palette.text; }
+    }
+    rect { bounds: [0, 198, 392, 61]; fill: palette.plot; }
+    repeat b in 0 .. 48 {
+        let x: 4 + 384 * log (hz[b] / hz[0]) / log (hz[47] / hz[0]);
+        vertex { at: [x, 256 - 55 * bands[b]]; base: [x, 256]; stroke: teal; strokeWidth: 1.5; fill: teal; fillOpacity: 0.13; }
+    }
+    text { bounds: [0, 260, 48, 20]; text: "30 Hz"; font: small; fill: palette.textMuted; }
+    text { bounds: [96, 260, 200, 20]; text: "WET SPECTRUM"; font: small; fill: teal; }
+    text { bounds: [344, 260, 48, 20]; text: "16 kHz"; font: small; fill: palette.textMuted; }
+}
+
+drawing HeatScale {
+    line { from: [60, 19]; to: [60, 29]; stroke: palette.focus; strokeWidth: 2; }
+    text { bounds: [0, 0, 120, 19]; text: "BKT  ·  1.00 Tc"; font: defaultFont.withHeight (12); fill: palette.focus; }
+}
+
+drawing PickupTable {
+    property gradient: number[];
+    property speed: number[];
+    property radius: number[];
+    property history: number[];
+    property still: boolean = false;
+    let label: defaultFont.withHeight (14);
+    rect { bounds: bounds; fill: palette.plot; }
+    repeat col in 0 .. 4 {
+        text { bounds: [96 * col, 4, 96, 24]; font: label; fill: palette.vortexSheet;
+               text: ["Pickup", "Radius", "rad / site", "rad / s"][col]; }
+    }
+    repeat i in 0 .. 6 {
+        let y: 30 + 22 * i;
+        rect { bounds: [0, y, 396, 22]; fill: palette.surface; visible: i % 2 == 0; }
+        text { bounds: [0, y, 96, 22]; font: label; fill: palette.text; text: ["L1", "L2", "L3", "R1", "R2", "R3"][i]; }
+        text { bounds: [96, y, 96, 22]; font: label; fill: palette.text; text: format ("%.2f", radius[i]); }
+        text { bounds: [192, y, 96, 22]; font: label; fill: palette.text; text: format ("%.2f", gradient[i]); }
+        text { bounds: [288, y, 96, 22]; font: label; fill: palette.text; text: format ("%+.2f", speed[i]); }
+    }
+    repeat t in 0 .. (still ? 0 : 64) {
+        vertex { at: [9 + t * 6, 204 - history[t] * 38]; base: [9 + t * 6, 204];
+                 stroke: palette.vortexSheet; strokeWidth: 1.5; fill: palette.vortexSheet; fillOpacity: 0.15; }
+    }
+}
+
+component SignalDetails : Component {
+    property still: boolean = false;
+    Component { bounds: [0, 0, 396, 208]; drawing: PickupTable; gradient: telemetry.pickupGradient; speed: telemetry.pickupSpin;
+                radius: telemetry.pickupHorizon; history: telemetry.wetHistory; still: root.still; }
+    Caption { bounds: [0, 209, 396, 19]; text: format ("Wet RMS %.4f  ·  ", telemetry.wetRms) + (telemetry.wetRms > 0 ? format ("%.1f dBFS", telemetry.wetDb) : "−∞ dBFS") + format ("  ·  Max gain %.2f", telemetry.wetGainMax); ink: palette.vortexSheet; }
+    Caption { bounds: [0, 228, 396, 19]; text: format ("In RMS %.4f    ·    Out RMS %.4f", telemetry.inputRms, telemetry.outputRms); }
+    Caption { bounds: [0, 247, 396, 19]; text: format ("Tap speed %.4f    ·    Limit %.2f    ·    a* %.1f", telemetry.tapSpeed, telemetry.horizonMax, telemetry.lipschitz); }
+    Caption { bounds: [0, 266, 396, 19]; text: format ("Heat %.0f%%    ·    T %.2f J    ·    Spin %+.0f%%", telemetry.heat * 100, telemetry.temperature, telemetry.spin * 100); }
+    Caption { bounds: [0, 285, 396, 19]; text: format ("Flow %.2f Hz    ·    Lattice %.2f units/s", telemetry.flowHz, telemetry.latticeRate); }
+    Caption { bounds: [0, 304, 396, 19]; text: format ("Size %.2f ms    ·    Tone %.0f Hz    ·    Res %.0f%%", telemetry.sizeMs, telemetry.toneHz, telemetry.resonance * 100); }
+    Caption { bounds: [0, 323, 396, 19]; text: format ("Width %.0f%%    ·    Mix %.0f%%    ·    %.1f kHz", telemetry.width * 100, telemetry.mix * 100, telemetry.sampleRate / 1000); }
+}
+
+component VortexEditor : Component {
+    property details: boolean = false;
+    drawing: Chassis;
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = params.bypass >= 0.5 || (live && telemetry.bypassed >= 0.5);
+    property still: boolean = false;
+    property economy: boolean = false;
+
+    Caption { bounds: [16, 12, 88, 32]; text: "SOUSAPLUG"; ink: palette.textMuted; }
+    Caption { bounds: [108, 12, 36, 32]; text: "08"; sizePt: 20; ink: palette.vortexSheet; }
+    Caption { bounds: [150, 12, 180, 32]; text: "VORTEX SHEET"; sizePt: 20; justification: centerLeft; }
+    Caption { bounds: [506, 12, 200, 32]; text: root.live ? format ("%.1f ms   ·   %.0f samples", 1000 * telemetry.latencySamples / max (1, telemetry.sampleRate), telemetry.latencySamples) : "Waiting for audio"; ink: palette.textMuted; }
+    TextButton {
+        bounds: [712, 12, 96, 32]; text: "Display"; drawing: DisplayButton;
+        onClick: set (options.open, true);
+        Menu {
+            id: options;
+            MenuItem { text: "Signal details"; ticked: root.details; onClick: set (root.details, ! root.details); }
+            MenuItem { text: "Reduced motion"; ticked: root.still; onClick: set (root.still, ! root.still); }
+            MenuItem { text: "Reduced GPU"; ticked: root.economy; onClick: set (root.economy, ! root.economy); }
+        }
+    }
+    ToggleButton { bounds: [824, 12, 120, 32]; title: "Bypass"; drawing: Power; checked <=> params.bypass; }
+
+
+    Caption { bounds: [330, 12, 176, 32]; text: root.live ? format ("CLAMP    %.0f / 6", telemetry.clampActive * 6) : "—";
+              ink: telemetry.clampActive > 0 ? palette.threshold : palette.textMuted; }
+    Component {
+        bounds: [12, 68, 416, 362]; class: panel;
+        Component {
+            bounds: [10, 10, 396, 342]; drawing: RotorSheet; visible: root.live && ! root.details; opacity: root.off ? 0.45 : 1;
+            field: telemetry.field; theta: telemetry.theta; coherence: telemetry.coherence;
+            charge: telemetry.vortex; unbound: telemetry.vortexFree; drive: telemetry.spin;
+            px: telemetry.pickupX; py: telemetry.pickupY; angle: telemetry.pickupAngle;
+            horizon: telemetry.pickupHorizon; limit: telemetry.horizonMax; ratio: telemetry.pickupClamp;
+            flash: telemetry.ripsNow > 0 && ! root.still; still: root.still; economy: root.economy;
+        }
+        SignalDetails { bounds: [10, 10, 396, 342]; visible: root.live && root.details; still: root.still; opacity: root.off ? 0.45 : 1; }
+        Caption { bounds: [8, 160, 400, 40]; visible: ! root.live; text: "Waiting for audio"; ink: palette.textMuted; }
+    }
+    Component {
+        bounds: [436, 68, 420, 362]; class: panel;
+        Component { bounds: [14, 5, 120, 30]; drawing: HeatScale; }
+        DialCell { bounds: [14, 4, 120, 174]; caption: ""; title: "Heat"; tint: palette.vortexSheet; diameter: 112;
+                   dialTop: 26; valueTop: 138; valueWidth: 92; reset: 35; amount <=> params.heat; }
+        Caption { bounds: [154, 8, 54, 36]; text: "HEAT"; justification: centerLeft; ink: palette.vortexSheet; }
+        Caption { bounds: [208, 8, 108, 36]; text: root.live ? format ("%.2f Tc", telemetry.tOverTc) : "—"; sizePt: typeDisplay; }
+        Caption { bounds: [316, 8, 92, 36]; text: root.live ? format ("%.1f rips/s", telemetry.ripRate) : "—"; }
+        Caption { bounds: [154, 45, 136, 24]; text: root.live ? format ("Density   %.1f%%", 100 * telemetry.vortexDensity) : "Density   —"; justification: centerLeft; ink: palette.textMuted; }
+        Caption { bounds: [290, 45, 116, 24]; text: root.live ? format ("Slip   %+.2f turns", telemetry.slipTurns) : "Slip   —"; ink: palette.textMuted; }
+        Component {
+            bounds: [14, 74, 392, 280]; drawing: Analysis; visible: root.live; opacity: root.off ? 0.45 : 1;
+            density: telemetry.densityHistory; bands: telemetry.spectrum; hz: telemetry.spectrumHz;
+            plus: telemetry.vortices; minus: telemetry.antivortices; free: telemetry.freeVortices;
+            bond: telemetry.bondOrder; magnet: telemetry.magnetisation; stereo: telemetry.wetCorrelation;
+        }
+    }
+    Component {
+        bounds: [868, 68, 80, 362]; class: panel;
+        Caption { bounds: [0, 3, 80, 20]; text: "IN"; sizePt: typeCaption; }
+        Component { bounds: [0, 22, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+        Caption { bounds: [0, 182, 80, 20]; text: "OUT"; sizePt: typeCaption; }
+        Component { bounds: [0, 201, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+    }
+    Component {
+        bounds: [12, 438, 936, 150]; class: panel;
+
+        SkewDial { bounds: [9, 8, 102, 132]; caption: "Flow";
+                   low: 0.05; high: 2; midpoint: 0.4; reset: 0.4; amount <=> params.flow; }
+        DialCell { bounds: [111, 8, 102, 132]; caption: "Spin"; tint: palette.vortexSheet; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   low: -100; bipolar: true; display: "%+.0f%%"; reset: 30; amount <=> params.spin; }
+        DialCell { bounds: [213, 8, 102, 132]; caption: "Horizon"; tint: palette.vortexSheet; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 75; amount <=> params.horizon; }
+        SkewDial { bounds: [315, 8, 102, 132]; caption: "Size";
+                   low: 0.05; high: 1.5; midpoint: 0.4; reset: 0.6; amount <=> params.size_ms; }
+        SkewDial { bounds: [417, 8, 102, 132]; caption: "Tone";
+                   low: 100; high: 8000; midpoint: 900; reset: 900; amount <=> params.tone_hz; }
+        DialCell { bounds: [519, 8, 102, 132]; caption: "Resonance"; tint: palette.vortexSheet; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 25; amount <=> params.resonance; }
+        DialCell { bounds: [621, 8, 102, 132]; caption: "Width"; tint: palette.vortexSheet; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   high: 150; reset: 100; amount <=> params.width; }
+        DialCell { bounds: [723, 8, 102, 132]; caption: "Mix"; tint: palette.vortexSheet; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 50; amount <=> params.mix; }
+        DialCell { bounds: [825, 8, 102, 132]; caption: "Output"; tint: palette.vortexSheet; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   low: -24; high: 12; bipolar: true; display: "%+.1f dB"; reset: 0; amount <=> params.output_db; }
+    }
+}
+
+VortexEditor {}
