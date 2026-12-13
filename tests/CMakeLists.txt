@@ -131,3 +131,15 @@ if (SOUSA_DSP_BENCHMARKS)
     add_test (NAME salem_validation_cpu COMMAND salem_validation F15)
     set_tests_properties (salem_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
+
+# ---- T-019: VELVET TORUS Thorp butterfly passivity + exact Thorp layers, T^3 map bijection / Lyapunov-vs-spectrum,  ---
+# ----        pure-AM theorem + strobe tuner vs classic chorus, piano chord, constant power, Lyapunov storage under    ---
+# ----        automation, RT60, latency, block size, bypass, clicks, telemetry, contract, real time (W1-W13; W14 = CPU) ---
+sousa_add_dsp_harness (velvet_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/velvet_validation.cpp")
+add_test (NAME velvet_validation
+          COMMAND velvet_validation W1 W2 W3 W4 W5 W6 W7 W8 W9 W10 W11 W12 W13)
+set_tests_properties (velvet_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME velvet_validation_cpu COMMAND velvet_validation W14)
+    set_tests_properties (velvet_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
