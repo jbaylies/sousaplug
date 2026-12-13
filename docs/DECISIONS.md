@@ -39,3 +39,6 @@
   2. **Shapes (`HostID 1`):** `Fall`, `Rise`, `Scatter` (flat/near-flat real-valued stationary-phase FIR kernels), plus `Littlewood` (explicitly labeled **"Littlewood Grain"** character mode using the searched `±1` binary bank with `10–17 dB` lo-fi coloration).
   3. **Stereo (`HostID 4`):** `Linked` (default, `0.00 dB` flat, mono-safe) and `M/S Wide` (`0.00 dB` flat mono sum, wide side dispersion).
   4. **Off-thread kernel design:** Parameter changes affecting kernel design (`shape`, `smear_ms`, `focus_hz`, `stereo`) are quantized and designed asynchronously on a background worker thread, then crossfaded clicklessly over `30 ms` on the audio thread.
+
+## ADR-009: Deterministic Offline-Bounce Kernel Wait (PHANTOM TRANSIENT)
+- **Decision:** Allow `processBlock()` to wait for the background kernel worker **exclusively when `isOfflineProcessing()` is true** (never during real-time playback), ensuring bit-identical offline bounces when kernel parameters are automated.
