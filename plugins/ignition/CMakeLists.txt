@@ -139,4 +139,7 @@ source_group (TREE "${CMAKE_CURRENT_LIST_DIR}" FILES ${ignition_sources})
 # Compiled once into the shared core, linked by every format binary.
 target_sources (ignition_shared PRIVATE ${ignition_sources})
 target_link_libraries (ignition_shared PRIVATE sousa::dsp sousa::params)
+if (TARGET sousa_ignition_ui)
+    target_link_libraries (ignition_shared PUBLIC sousa_ignition_ui)
+endif()
 target_compile_definitions (ignition_shared PRIVATE ${ignition_ui_definitions})
