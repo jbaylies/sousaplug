@@ -29,6 +29,7 @@ option (SOUSA_COPY_AFTER_BUILD "Copy built plugins to local system plugin folder
 option (SOUSA_PLUGIN_IGNITION "Build IGNITION plugin" ON)
 option (SOUSA_PLUGIN_PHANTOM_TRANSIENT "Build PHANTOM TRANSIENT plugin" ON)
 option (SOUSA_PLUGIN_DIMENSIONAL_SHATTER "Build DIMENSIONAL SHATTER plugin" ON)
+option (SOUSA_PLUGIN_TRIADIC_PHANTASM "Build TRIADIC PHANTASM plugin" ON)
 
 # Pinned YUP submodule (never build YUP's own tests/examples from Sousaplug)
 set (YUP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -49,6 +50,9 @@ if (SOUSA_PLUGIN_PHANTOM_TRANSIENT)
 endif()
 if (SOUSA_PLUGIN_DIMENSIONAL_SHATTER)
     add_subdirectory (plugins/dimensional_shatter)
+endif()
+if (SOUSA_PLUGIN_TRIADIC_PHANTASM)
+    add_subdirectory (plugins/triadic_phantasm)
 endif()
 
 # Unit tests
