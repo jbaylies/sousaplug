@@ -143,3 +143,16 @@ if (SOUSA_DSP_BENCHMARKS)
     add_test (NAME velvet_validation_cpu COMMAND velvet_validation W14)
     set_tests_properties (velvet_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
+
+# ---- T-021: VORTEX SHEET fixed-point XY sheet + exact winding, stationary law vs Metropolis (and the findings-doc SDE), --
+# ----        BKT crossover (vortex density, Arrhenius, stiffness), charge-sorted vortex drift, directional Hilbert       --
+# ----        readout (quadrature, barberpole direction), gain bounds, Lipschitz-clamp Doppler, musical metrics,          --
+# ----        latency, block size, bypass, non-explosion, telemetry, contract, real time (X1-X15; X16 = CPU)               --
+sousa_add_dsp_harness (vortex_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/vortex_validation.cpp")
+add_test (NAME vortex_validation
+          COMMAND vortex_validation X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15)
+set_tests_properties (vortex_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME vortex_validation_cpu COMMAND vortex_validation X16)
+    set_tests_properties (vortex_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()

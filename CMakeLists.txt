@@ -33,6 +33,7 @@ option (SOUSA_PLUGIN_TRIADIC_PHANTASM "Build TRIADIC PHANTASM plugin" ON)
 option (SOUSA_PLUGIN_BLOOM_MATRIX "Build BLOOM MATRIX plugin" ON)
 option (SOUSA_PLUGIN_SALEM_FRACTALIZER "Build SALEM FRACTALIZER plugin" ON)
 option (SOUSA_PLUGIN_VELVET_TORUS "Build VELVET TORUS plugin" ON)
+option (SOUSA_PLUGIN_VORTEX_SHEET "Build VORTEX SHEET plugin" ON)
 
 # Pinned YUP submodule (never build YUP's own tests/examples from Sousaplug)
 set (YUP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -65,6 +66,9 @@ if (SOUSA_PLUGIN_SALEM_FRACTALIZER)
 endif()
 if (SOUSA_PLUGIN_VELVET_TORUS)
     add_subdirectory (plugins/velvet_torus)
+endif()
+if (SOUSA_PLUGIN_VORTEX_SHEET)
+    add_subdirectory (plugins/vortex_sheet)
 endif()
 
 # Unit tests
