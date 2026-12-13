@@ -34,6 +34,7 @@ option (SOUSA_PLUGIN_BLOOM_MATRIX "Build BLOOM MATRIX plugin" ON)
 option (SOUSA_PLUGIN_SALEM_FRACTALIZER "Build SALEM FRACTALIZER plugin" ON)
 option (SOUSA_PLUGIN_VELVET_TORUS "Build VELVET TORUS plugin" ON)
 option (SOUSA_PLUGIN_VORTEX_SHEET "Build VORTEX SHEET plugin" ON)
+option (SOUSA_PLUGIN_ECOSYSTEM_GLASS "Build ECOSYSTEM GLASS plugin" ON)
 
 # Pinned YUP submodule (never build YUP's own tests/examples from Sousaplug)
 set (YUP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -69,6 +70,9 @@ if (SOUSA_PLUGIN_VELVET_TORUS)
 endif()
 if (SOUSA_PLUGIN_VORTEX_SHEET)
     add_subdirectory (plugins/vortex_sheet)
+endif()
+if (SOUSA_PLUGIN_ECOSYSTEM_GLASS)
+    add_subdirectory (plugins/ecosystem_glass)
 endif()
 
 # Unit tests

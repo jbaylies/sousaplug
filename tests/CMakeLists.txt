@@ -156,3 +156,17 @@ if (SOUSA_DSP_BENCHMARKS)
     add_test (NAME vortex_validation_cpu COMMAND vortex_validation X16)
     set_tests_properties (vortex_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
+
+# ---- T-023: ECOSYSTEM GLASS weakly reversible organism (deficiency 0, Patankar positivity / conservation, measured     --
+# ----        uniform permanence under adversarial and audio-driven rates, groove breathing), LR4 tree, critical SK glass --
+# ----        (spectrum, thaw guarantee, two-time function, literal Ising heat-bath B_n(s, t) aging), audible hold-age    --
+# ----        fossilisation, bounds / clicks, latency, block size, non-explosion, telemetry, contract, real time          --
+# ----        (E1-E16; E17 = CPU)                                                                                          --
+sousa_add_dsp_harness (ecosystem_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/ecosystem_validation.cpp")
+add_test (NAME ecosystem_validation
+          COMMAND ecosystem_validation E1 E2 E3 E4 E5 E6 E7 E8 E9 E10 E11 E12 E13 E14 E15 E16)
+set_tests_properties (ecosystem_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME ecosystem_validation_cpu COMMAND ecosystem_validation E17)
+    set_tests_properties (ecosystem_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
