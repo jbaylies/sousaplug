@@ -42,3 +42,7 @@
 
 ## ADR-009: Deterministic Offline-Bounce Kernel Wait (PHANTOM TRANSIENT)
 - **Decision:** Allow `processBlock()` to wait for the background kernel worker **exclusively when `isOfflineProcessing()` is true** (never during real-time playback), ensuring bit-identical offline bounces when kernel parameters are automated.
+
+## ADR-010: 03 DIMENSIONAL SHATTER Contract Locked (Phase 6 — Plugin #3)
+- **Decision:** Lock DIMENSIONAL SHATTER's 9-parameter contract (`HostID` 1–9 in `shatter_params.h`, default `Dimension = 2.00D`, `Size` min `50%`, `Disorder` default `50%`) and `ShatterTelemetryFrame` (144-node lattice energies + participation ratio + precomputed 2D/3D node layout arrays).
+- **Passivity guarantee:** Strictly non-negative stub admittances $Y_0 = h \cdot 12 \cdot (1 + \omega)/2$ guarantee energy preservation (`4.4e-16`) across all parameter settings and automation rates.
