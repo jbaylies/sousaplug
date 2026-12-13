@@ -1400,7 +1400,8 @@ void testE10()
         float worst = 0.0f;
         for (std::size_t p = 0; p < L.size(); p += 256)
         {
-            e->process (L.data() + p, R.data() + p, 256);
+            const int n = int (std::min<std::size_t> (256, L.size() - p));
+            e->process (L.data() + p, R.data() + p, n);
             for (int i = 0; i < kSpins; ++i)
                 worst = std::max (worst, e->voiceLevel (i));
         }
