@@ -1,0 +1,232 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+// The host uses a power curve for Size and Decay. DialCell only offers linear and log.
+component MeshDial : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property low: number = 0;
+    property high: number = 100;
+    property reset: number = 0;
+    property midpoint: number = 50;
+    property exponent: number = log (0.5) / log ((midpoint - low) / (high - low));
+    property display: string = "%.0f%%";
+
+    Caption { bounds: [0, 0, root.width, 24]; text: root.caption; }
+    Slider {
+        id: dial; bounds: [(root.width - 72) / 2, 24, 72, 72];
+        title: root.caption; sliderType: rotaryVerticalDrag;
+        drawing: Precision; productTint: palette.dimensionalShatter;
+        minimum: root.low; maximum: root.high; defaultValue: root.reset; skew: root.exponent;
+        resetPosition: pow ((root.reset - root.low) / (root.high - root.low), root.exponent);
+        dragSensitivity: 72.0 / 160; fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+                           else if (e.key == "up" || e.key == "right" || e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.low + (root.high - root.low) * pow (clamp (
+                                    pow ((dial.value - root.low) / (root.high - root.low), root.exponent) +
+                                    (e.key == "up" || e.key == "right" ? 0.01 : -0.01), 0, 1), 1 / root.exponent));
+                           }
+    }
+    Label {
+        id: readout; bounds: [(root.width - 104) / 2, 100, 104, 32];
+        drawing: ValueBox; title: root.caption; text: format (root.display, dial.value);
+        wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+    }
+}
+
+drawing Lattice {
+    property sheetI: number[];
+    property sheetJ: number[];
+    property boxX: number[];
+    property boxY: number[];
+    property boxZ: number[];
+    property levels: number[];
+    property dimension: number = 2;
+    property still: boolean = false;
+    property economy: boolean = false;
+    let ink: palette.dimensionalShatter;
+    let t: clamp (dimension - 2, 0, 1);
+    let g: t * t;
+    let count: len (levels) == 144 && len (sheetI) == 144 && len (sheetJ) == 144 &&
+               len (boxX) == 144 && len (boxY) == 144 && len (boxZ) == 144 ? 144 : 0;
+
+    text { bounds: [8, 210, 92, 18]; text: "Node RMS"; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    repeat k in 0 .. 5 {
+        polygon { center: [22 + k * 16, 238]; sides: 4; radius: still ? 3.5 : 1.4 + k * 1.65;
+                  fill: ink; fillOpacity: 0.34 + k * 0.165; }
+    }
+
+    // Each quadrant is affine. Draw six full rows and columns per layer.
+    // Gray order moves right, down, then left as z increases.
+    repeat pass in 0 .. 2 {
+        repeat n in 0 .. count {
+            let i: sheetI[n];
+            let j: sheetJ[n];
+            let x: boxX[n];
+            let y: boxY[n];
+            let z: boxZ[n];
+            let u: 256 + lerp ((i - 5.5) * 26, (x - 2.5) * 37 - (y - 2.5) * 30, g);
+            let v: 128 + lerp ((j - 5.5) * 19, (x - 2.5) * 12 + (y - 2.5) * 15 - (z - 1.5) * 33, g);
+            let p: point (u, v);
+            group {
+                visible: pass == 0;
+                line { from: p; to: [u + lerp (130, 185, g), v + 60 * g]; visible: x == 0;
+                       stroke: ink; strokeOpacity: 0.29 + (y == 0 || y == 5 ? 0.19 : -0.12) * g; }
+                line { from: p; to: [u - 150 * g, v + lerp (95, 75, g)]; visible: y == 0;
+                       stroke: ink; strokeOpacity: 0.29 + (x == 0 || x == 5 ? 0.19 : -0.12) * g; }
+                // The 24 seams connect opposite edges on adjacent sheet quadrants.
+                line { from: p; to: [u + lerp (26, -185, g), v + (-60 + (z == 0 ? -33 : 33)) * g];
+                       visible: i == 5 && g < 1; stroke: ink; strokeOpacity: 0.29 * (1 - g); }
+                line { from: p; to: [u + 150 * g, v + lerp (19, -75 - (z == 0 ? 99 : 33), g)];
+                       visible: j == 5 && g < 1; stroke: ink; strokeOpacity: 0.29 * (1 - g); }
+                line { from: p; to: [u + (1 - z) * 156 * (1 - g), v + lerp (z == 1 ? 114 : 0, -33, g)];
+                       visible: z < 3 && g > 0; stroke: ink; strokeOpacity: (x == 0 || x == 5) && (y == 0 || y == 5) ? 0.55 * g : 0.14 * g; }
+            }
+            group {
+                visible: pass == 1;
+                let a: clamp (levels[n], 0, 1);
+                let r: still ? 3.5 : 1.4 + 6.6 * a;
+                let halo: 5 + 16 * a;
+                circle { center: p; radius: halo; visible: ! economy && ! still && a > 0.2;
+                         fillGradient: radialGradient (ink.withAlpha (0.68 * a), p, ink.withAlpha (0), halo); }
+                polygon { center: p; sides: 4; radius: r; fill: ink; fillOpacity: 0.34 + 0.66 * a; }
+                polygon { center: p; sides: 4; radius: r * 0.6; fill: palette.focus; fillOpacity: a * a; visible: ! economy; }
+            }
+        }
+    }
+}
+
+drawing Recess {
+    rect { bounds: bounds; fill: palette.plot; }
+}
+
+drawing Metric {
+    property label: string = "";
+    property figure: string = "";
+    text { bounds: [0, 0, bounds.width, 16]; text: label; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    text { bounds: [0, 16, bounds.width, 24]; text: figure; font: defaultFont.withHeight (18); fill: palette.dimensionalShatter; }
+}
+
+component Monitor : Component {
+    property detail: boolean = false;
+    property reducedMotion: boolean = false;
+    property reducedGpu: boolean = false;
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = params.bypass >= 0.5 || (live && telemetry.bypassed >= 0.5);
+    class: panel;
+    Caption { bounds: [16, 8, 184, 24]; justification: centerLeft; text: "ANDERSON LATTICE"; }
+    Caption { bounds: [200, 8, 200, 24]; sizePt: typeCaption; ink: palette.textMuted;
+              text: ! root.live ? "—" : (telemetry.dimension <= 2 ? "12 × 12   ·   Crystal" :
+                    (telemetry.dimension >= 3 ? "6 × 6 × 4   ·   Hall" : "Folding")); }
+    Caption { bounds: [424, 8, 104, 24]; sizePt: typeCaption; ink: root.off ? palette.warning : palette.dimensionalShatter;
+              text: root.off ? "Bypassed" : (! root.live ? "No data" : "Live"); }
+    Component {
+        bounds: [16, 36, 512, 256]; drawing: Recess;
+        Component {
+            bounds: [0, 0, 512, 256]; drawing: Lattice; visible: ! root.detail && root.live;
+            opacity: root.off ? 0.45 : 1;
+            dimension: telemetry.dimension; still: root.reducedMotion; economy: root.reducedGpu;
+            sheetI: telemetry.nodeI; sheetJ: telemetry.nodeJ;
+            boxX: telemetry.nodeX; boxY: telemetry.nodeY; boxZ: telemetry.nodeZ; levels: telemetry.nodeLevel;
+            title: format ("%.0f effective nodes out of 144", telemetry.activeVoiceOrModeCount);
+        }
+        Caption { bounds: [8, 8, 92, 20]; sizePt: typeCaption; ink: palette.textMuted; visible: ! root.detail;
+                  text: root.live ? format ("%.0f / 144", telemetry.activeNodes) : "—"; }
+        Caption { bounds: [8, 28, 92, 18]; sizePt: typeCaption; ink: palette.textMuted; visible: ! root.detail; text: "Active nodes"; }
+        Caption { bounds: [412, 210, 92, 18]; sizePt: typeCaption; ink: palette.textMuted; visible: ! root.detail; text: "Mesh energy"; }
+        Caption { bounds: [412, 228, 92, 20]; sizePt: typeCaption; ink: palette.textMuted; visible: ! root.detail;
+                  text: root.live ? format ("%.1f dB", telemetry.meshEnergyDb) : "—"; }
+        Caption { bounds: [16, 110, 480, 36]; visible: ! root.live; ink: palette.textMuted; text: "Waiting for audio"; }
+        Component {
+            bounds: [0, 0, 512, 256]; visible: root.detail && root.live;
+            Caption { bounds: [16, 12, 480, 24]; ink: palette.dimensionalShatter;
+                      text: format ("Mesh %.1f kHz    ·    Host %.1f kHz    ·    Frame %.0f", telemetry.meshRate / 1000, telemetry.sampleRate / 1000, telemetry.sequence); }
+            Caption { bounds: [16, 52, 480, 24]; text: format ("Disorder %.1f%%     Size %.1f%%",
+                      telemetry.disorder * 100, telemetry.size * 100) +
+                      format ("     Damp %.1f%%     Mix %.1f%%", telemetry.damp * 100, telemetry.mix * 100); }
+            Caption { bounds: [16, 92, 480, 24]; text: format ("Effective nodes %.1f / 144     ·     Mesh energy %.1f dB", telemetry.activeNodes, telemetry.meshEnergyDb); }
+            Caption { bounds: [16, 132, 480, 24]; text: format ("Energy centroid     I %.2f     J %.2f     Z %.2f", telemetry.centroidI, telemetry.centroidJ, telemetry.centroidZ); }
+            Caption { bounds: [16, 172, 480, 24]; text: telemetry.wetRms > 0 ? format ("Wet RMS %.1f dBFS", 20 * log10 (telemetry.wetRms)) : "Wet RMS −∞ dBFS"; }
+            Caption { bounds: [16, 212, 480, 24]; text: format ("Wet balance   L    %+.0f%%    R", telemetry.stereoBalance * 100); }
+        }
+    }
+    Component { bounds: [16, 300, 128, 40]; drawing: Metric; label: "DIMENSION"; figure: root.live ? format ("%.2fD", telemetry.dimension) : "—"; }
+    Component { bounds: [144, 300, 128, 40]; drawing: Metric; label: "SPATIAL SPREAD"; figure: root.live ? format ("%.1f%%", telemetry.participation * 100) : "—"; }
+    Component { bounds: [272, 300, 128, 40]; drawing: Metric; label: "LOCALIZATION"; figure: root.live ? format ("%.1f%%", telemetry.localization * 100) : "—"; }
+    Component { bounds: [400, 300, 128, 40]; drawing: Metric; label: "RT60"; figure: root.live ? format ("%.2f s", telemetry.decaySeconds) : "—"; }
+}
+
+drawing Levels {
+    use Panel { bounds: bounds; }
+    line { from: [16, 264]; to: [176, 264]; stroke: palette.outline; }
+}
+
+Column {
+    drawing: Chassis;
+    SuiteHeader {
+        id: header; preferredHeight: headerHeight;
+        serial: "03"; product: "DIMENSIONAL SHATTER"; tint: palette.dimensionalShatter;
+        leftMode: "Lattice"; rightMode: "Detail"; bypass <=> params.bypass;
+    }
+    Row {
+        padding: spaceMd; gap: spaceMd; flexGrow: 1;
+        Component {
+            class: panel; preferredWidth: 160;
+            DialCell { bounds: [8, 12, 144, 192]; caption: "Dimension"; tint: palette.dimensionalShatter;
+                       diameter: knobLg; dialTop: 36; valueTop: 156; valueWidth: 120;
+                       low: 2; high: 3; reset: 2; display: "%.2fD"; amount <=> params.dimension; }
+            DialCell { bounds: [8, 216, 144, 140]; caption: "Disorder"; tint: palette.dimensionalShatter;
+                       dialTop: 28; valueTop: 104; valueWidth: 104; reset: 50; amount <=> params.disorder; }
+            MeshDial { bounds: [8, 368, 144, 132]; caption: "Decay"; low: 0.2; high: 12; midpoint: 1.5492;
+                       reset: 2.5; display: params.decay_s >= 10 ? "%.1f s" : "%.2f s"; amount <=> params.decay_s; }
+        }
+        Column {
+            preferredWidth: 544; gap: spaceMd;
+            Monitor { preferredHeight: 352; detail: header.mode == 1; reducedMotion: header.reducedMotion; reducedGpu: header.reducedGpu; }
+            Component {
+                class: panel; preferredHeight: 144;
+                MeshDial { bounds: [8, 6, 132, 132]; caption: "Size"; low: 50; high: 200; midpoint: 100; reset: 100; amount <=> params.size; }
+                DialCell { bounds: [140, 6, 132, 132]; caption: "Damp"; tint: palette.dimensionalShatter;
+                           dialTop: 24; valueTop: 100; valueWidth: 104; reset: 40; amount <=> params.damp; }
+                DialCell { bounds: [272, 6, 132, 132]; caption: "Width"; tint: palette.dimensionalShatter;
+                           dialTop: 24; valueTop: 100; valueWidth: 104; high: 150; reset: 100; amount <=> params.width; }
+                DialCell { bounds: [404, 6, 132, 132]; caption: "Mix"; tint: palette.dimensionalShatter;
+                           dialTop: 24; valueTop: 100; valueWidth: 104; reset: 35; amount <=> params.mix; }
+            }
+        }
+        Component {
+            drawing: Levels; preferredWidth: 192;
+            Caption { bounds: [16, 12, 80, 20]; sizePt: typeCaption; ink: palette.textMuted; text: "IN"; }
+            Caption { bounds: [96, 12, 80, 20]; sizePt: typeCaption; ink: palette.textMuted; text: "OUT"; }
+            Component { bounds: [16, 36, 80, 159]; drawing: StereoMeter;
+                        valid: telemetry.live || max (telemetry.inputPeakL, telemetry.inputPeakR) > 0;
+                        leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+            Component { bounds: [96, 36, 80, 159]; drawing: StereoMeter;
+                        valid: telemetry.live || max (telemetry.outputPeakL, telemetry.outputPeakR) > 0;
+                        leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+            Caption { bounds: [16, 204, 160, 16]; text: "RMS · dBFS"; sizePt: typeCaption; ink: palette.textMuted; }
+            Caption { bounds: [16, 224, 80, 24]; sizePt: typeValue;
+                      text: ! telemetry.live ? "—" : (telemetry.inputRms > 0 ? format ("%.1f", 20 * log10 (telemetry.inputRms)) : "−∞"); }
+            Caption { bounds: [96, 224, 80, 24]; sizePt: typeValue;
+                      text: ! telemetry.live ? "—" : (telemetry.outputRms > 0 ? format ("%.1f", 20 * log10 (telemetry.outputRms)) : "−∞"); }
+            DialCell { bounds: [16, 280, 160, 192]; caption: "Output"; tint: palette.dimensionalShatter;
+                       diameter: knobLg; dialTop: 36; valueTop: 156; valueWidth: 128;
+                       low: -24; high: 12; bipolar: true; reset: 0; display: "%+.1f dB"; amount <=> params.output_db; }
+            Caption { bounds: [16, 476, 160, 20]; text: "Post mix"; sizePt: typeCaption; ink: palette.textMuted; }
+        }
+    }
+}
