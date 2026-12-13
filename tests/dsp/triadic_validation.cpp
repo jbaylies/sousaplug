@@ -60,6 +60,30 @@ void* operator new (std::size_t n)
 }
 void operator delete (void* p) noexcept { std::free (p); }
 void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void* operator new (std::size_t n, std::align_val_t al)
+{
+    if (tCountAllocs)
+        gAudioAllocs.fetch_add (1, std::memory_order_relaxed);
+    const std::size_t alignment = static_cast<std::size_t> (al);
+    const std::size_t size = n == 0 ? alignment : ((n + alignment - 1) / alignment) * alignment;
+#ifdef _WIN32
+    if (void* p = _aligned_malloc (size, alignment))
+        return p;
+#else
+    if (void* p = std::aligned_alloc (alignment, size))
+        return p;
+#endif
+    throw std::bad_alloc();
+}
+void operator delete (void* p, std::align_val_t) noexcept
+{
+#ifdef _WIN32
+    _aligned_free (p);
+#else
+    std::free (p);
+#endif
+}
+void operator delete (void* p, std::size_t, std::align_val_t al) noexcept { operator delete (p, al); }
 
 using namespace sousa;
 using namespace sousa::triadic;

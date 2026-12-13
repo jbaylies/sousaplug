@@ -46,3 +46,7 @@
 ## ADR-010: 03 DIMENSIONAL SHATTER Contract Locked (Phase 6 — Plugin #3)
 - **Decision:** Lock DIMENSIONAL SHATTER's 9-parameter contract (`HostID` 1–9 in `shatter_params.h`, default `Dimension = 2.00D`, `Size` min `50%`, `Disorder` default `50%`) and `ShatterTelemetryFrame` (144-node lattice energies + participation ratio + precomputed 2D/3D node layout arrays).
 - **Passivity guarantee:** Strictly non-negative stub admittances $Y_0 = h \cdot 12 \cdot (1 + \omega)/2$ guarantee energy preservation (`4.4e-16`) across all parameter settings and automation rates.
+
+## ADR-011: 04 TRIADIC PHANTASM Contract Locked (Phase 6 — Plugin #4)
+- **Decision:** Lock TRIADIC PHANTASM's 9-parameter contract (`HostID` 1–9 in `triadic_params.h`, including odd/even `Resonance` blend, `Law` 1–3 dynamic scaling, slope ratio morph, Self/Ghost/Imprint sidechain modes) and `TriadicTelemetryFrame` (45 fields).
+- **DSP Architecture:** Exact odd-lag discrete Hilbert kernel (flat to `0.0003`), `2×` halfband oversampling below 64 kHz (`-101.5 dB` aliasing), `195`-sample (`4.06 ms` @ 48 kHz) reported latency with bit-exact latency-aligned Mix and Bypass, and automatic sidechain activation on first non-silent auxiliary buffer.
