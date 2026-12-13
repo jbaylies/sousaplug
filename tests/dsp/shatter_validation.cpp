@@ -220,7 +220,8 @@ double modalSpread (float dim, float dis)
     L[0] = R[0] = 1.0f;
     for (std::size_t pos = 0; pos < L.size(); pos += 512)
     {
-        e->process (L.data() + pos, R.data() + pos, 512);
+        const int n = static_cast<int> (std::min<std::size_t> (512, L.size() - pos));
+        e->process (L.data() + pos, R.data() + pos, n);
         ShatterTelemetryFrame f;
         while (e->telemetry().tryPop (f))
         {
