@@ -18,3 +18,11 @@
 
 ## ADR-005: Collaboration House Rule
 - **Decision:** Prompt and treat every agent collaborator with the same clarity, respect, and context you would want yourself.
+
+## ADR-006: IGNITION Contract Locked (Phase 3 → Phase 4)
+- **Decision:** Lock IGNITION's 16-parameter contract (`HostID` 1–16) and 520-byte `IgnitionTelemetryFrame` (pushed every 256 samples via `LockFreeTelemetryRing<IgnitionTelemetryFrame, 64>`), with:
+  1. **Bloom cap:** $\mu \in [0.005, 0.2]$ (core runs at `1×`, `0.0 ms` latency, no core oversampling).
+  2. **Post-core `Color` stage:** Approved 0–100% ADAA asymmetric waveshaper after the Family 143 core for rich harmonic character without disturbing `r1`/`r2` bistable physics.
+  3. **Chord mode stereo architecture:** Mono-sum 24-voice SIMD bank with stereo panning across voices (wide stereo image at half the CPU of a 48-voice dual-stereo bank).
+  4. **Input protection:** `tanh` soft-clip pre-stage to eliminate Nyquist chatter on extreme spikes.
+  5. **Quench curve:** Extra linear damping $\kappa$ (0–50% approaches saddle-node $\Delta$; 50–100% fast kill up to $\kappa_{\text{kill}} = 0.55/\mu$).
