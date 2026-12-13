@@ -1,0 +1,24 @@
+// Sousaplug shared design tokens & baseline scientific-instrument palette
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+tokens {
+    radiusSm: 4;
+    radiusMd: 8;
+    radiusLg: 12;
+    spaceXs: 4;
+    spaceSm: 8;
+    spaceMd: 16;
+    spaceLg: 24;
+}
+
+palette SousaplugDark {
+    background: #0d0f14;
+    surface: #151922;
+    surfaceRaised: #1d2330;
+    outline: #2d364a;
+    text: #e6ebf5;
+    textMuted: #8c98b0;
+    accent: #4cc9f0;
+    onAccent: #081018;
+}

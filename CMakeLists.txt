@@ -1,0 +1,50 @@
+# Sousaplug — Multi-Plugin Suite Root CMakeLists.txt
+# Copyright (C) 2026 John Baylies (Sousaplug)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+cmake_minimum_required (VERSION 3.31)
+
+project (sousaplug
+    VERSION 0.1.0
+    DESCRIPTION "Nine original mathematical real-time audio effects plugins"
+    LANGUAGES C CXX)
+
+set (CMAKE_CXX_STANDARD 20)
+set (CMAKE_CXX_STANDARD_REQUIRED ON)
+set (CMAKE_CXX_EXTENSIONS OFF)
+set (CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Shipping format policy (ADR-002):
+#   macOS:   VST3 + AUv2
+#   Windows: VST3
+#   Linux:   VST3 (compile + ABI validation target)
+#   Excluded: CLAP, LV2, AUv3, AAX, VST2
+option (SOUSA_BUILD_VST3 "Build VST3 plugins" ON)
+option (SOUSA_BUILD_AU "Build AUv2 plugins (macOS only)" ${APPLE})
+option (SOUSA_BUILD_STANDALONE "Build standalone dev utilities" OFF)
+option (SOUSA_BUILD_TESTS "Build Sousaplug unit tests" ON)
+option (SOUSA_COPY_AFTER_BUILD "Copy built plugins to local system plugin folders" OFF)
+
+# Plugin enable toggles (vertical slice first, remaining 8 added as implemented)
+option (SOUSA_PLUGIN_IGNITION "Build IGNITION plugin" OFF)
+
+# Pinned YUP submodule (never build YUP's own tests/examples from Sousaplug)
+set (YUP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set (YUP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory (external/yup)
+
+# Shared suite libraries
+add_subdirectory (libs/sousa_params)
+add_subdirectory (libs/sousa_dsp)
+add_subdirectory (libs/sousa_ui)
+
+# Plugin targets
+if (SOUSA_PLUGIN_IGNITION)
+    add_subdirectory (plugins/ignition)
+endif()
+
+# Unit tests
+if (SOUSA_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory (tests)
+endif()
