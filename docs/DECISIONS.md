@@ -26,3 +26,9 @@
   3. **Chord mode stereo architecture:** Mono-sum 24-voice SIMD bank with stereo panning across voices (wide stereo image at half the CPU of a 48-voice dual-stereo bank).
   4. **Input protection:** `tanh` soft-clip pre-stage to eliminate Nyquist chatter on extreme spikes.
   5. **Quench curve:** Extra linear damping $\kappa$ (0–50% approaches saddle-node $\Delta$; 50–100% fast kill up to $\kappa_{\text{kill}} = 0.55/\mu$).
+
+## ADR-007: IGNITION Transition Refinements & Grid-Locking Policy (T-002)
+- **Decision:** Accept Claude Opus's three T-002 refinements:
+  1. **Latch state tracking during Quench:** "Latched" tracks the actual singing cycle as Quench pulls it inward so a singing voice at Quench 45% remains visibly Latched rather than flickering to Igniting.
+  2. **Smooth energy-based voice gain compensation:** Count active voices by energy rather than a hard latched integer to eliminate the `+9.5 dB` step jump when an 8-voice chord crosses Quench 50%.
+  3. **Sample-grid locking at `fs/6, fs/4, fs/3`:** Accept and document the `+0.59 dB` / `-0.66 dB` amplitude and `3–10 cent` pull at exact submultiples (`8, 12, 16 kHz` at 48 kHz); normal musical pitches sit `≥ 21` cents away and do not lock at default Bloom.
