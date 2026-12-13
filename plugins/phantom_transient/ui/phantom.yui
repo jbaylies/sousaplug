@@ -1,0 +1,265 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+drawing ScopeGrid {
+    property rate: number = 48000;
+    let face: defaultFont.withHeight (12);
+    rect { bounds: [48, 40, 416, 120]; fill: palette.plot; }
+    repeat i in 0 .. 5 {
+        let x: 48 + i * 104;
+        let y: 40 + i * 30;
+        line { from: [x, 40]; to: [x, 160]; stroke: palette.grid; }
+        line { from: [48, y]; to: [464, y]; stroke: i == 2 ? palette.boundary : palette.grid; }
+        text { bounds: [clamp (x - 24, 24, 432), 164, 48, 16]; font: face; fill: palette.textMuted;
+               visible: rate > 0; text: i == 4 ? "0 ms" : format ("%.1f", (i - 4) * 512000 / max (1, rate)); }
+    }
+    repeat j in 0 .. 3 {
+        text { bounds: [8, 32 + 60 * j, 36, 16]; font: face; fill: palette.textMuted; text: ["+1", "0", "−1"][j]; }
+    }
+    line { from: [168, 22]; to: [190, 22]; stroke: palette.textMuted; strokeWidth: 2; dash: [4, 3]; }
+    text { bounds: [196, 12, 32, 20]; text: "Dry"; justification: centerLeft; font: face; fill: palette.textMuted; }
+    line { from: [232, 22]; to: [254, 22]; stroke: palette.phantomTransient; strokeWidth: 2; }
+    text { bounds: [260, 12, 92, 20]; text: "Out pre-gain"; justification: centerLeft; font: face; fill: palette.phantomTransient; }
+}
+
+drawing Envelope {
+    property lows: number[];
+    property highs: number[];
+    property count: number = 0;
+    property dry: boolean = false;
+    property reducedGpu: boolean = false;
+    property reducedMotion: boolean = false;
+    let ink: dry ? palette.textMuted : palette.phantomTransient;
+    let n: len (lows) == 256 && len (highs) == 256 ? int (clamp (count, 0, 256)) : 0;
+    // The consumer pads missing history on the left. Never connect a gap to zero.
+    repeat i in (reducedGpu ? 256 : 256 - n) .. 256 {
+        let x: (i + 0.5) * 1.625;
+        let top: 60 - clamp (highs[i] * 60, -59.5, 59.5);
+        let bottom: 60 - clamp (lows[i] * 60, -59.5, 59.5);
+        vertex { at: [x, top]; base: [x, bottom]; fill: ink; fillOpacity: (dry ? 0.24 : 0.55) * (reducedMotion ? 0.55 : 1); }
+    }
+    repeat i in (256 - n) .. 256 {
+        let x: (i + 0.5) * 1.625;
+        let top: 60 - clamp (highs[i] * 60, -59.5, 59.5);
+        let bottom: 60 - clamp (lows[i] * 60, -59.5, 59.5);
+        polygon { center: [x, 4]; sides: 3; radius: 4; angle: -90deg; fill: ink; visible: highs[i] > 1; }
+        polygon { center: [x, 116]; sides: 3; radius: 4; angle: 90deg; fill: ink; visible: lows[i] < -1; }
+        line { from: [x, top]; to: [x, max (top + 0.5, bottom)]; stroke: ink; visible: n == 1; }
+    }
+    repeat j in 0 .. 2 {
+        let values: j == 0 ? highs : lows;
+        repeat k in (256 - n) .. 256 {
+            let y: 60 - clamp (values[k] * 60, -59.5, 59.5);
+            vertex { at: [(k + 0.5) * 1.625, y]; stroke: ink; strokeWidth: dry ? 2 : 1;
+                     dash: dry ? [4, 3] : [4096, 1]; }
+        }
+    }
+}
+
+drawing Reading {
+    property label: string = "";
+    property figure: string = "";
+    property large: boolean = false;
+    rect { bounds: bounds; cornerRadius: 6; fill: palette.plot; }
+    text { bounds: [12, large && hovered ? -6 : 0, 60, 44]; text: label; justification: centerLeft; fill: palette.textMuted; font: defaultFont.withHeight (14); }
+    text { bounds: [12, 24, 84, 18]; text: "+ = less peak"; visible: large && hovered; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    text { bounds: [72, 0, bounds.width - 84, 44]; text: figure; justification: centerRight;
+           fill: large ? palette.phantomTransient : palette.text; font: defaultFont.withHeight (large ? 28 : 16); }
+}
+
+component Transient : Component {
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = telemetry.bypassed >= 0.5;
+    property reducedGpu: boolean = false;
+    property reducedMotion: boolean = false;
+    class: panel;
+    Caption { bounds: [16, 12, 152, 20]; text: "TRANSIENT · MID"; justification: centerLeft; }
+    Component { bounds: [0, 0, 480, 184]; drawing: ScopeGrid; cached: true; rate: telemetry.sampleRate; }
+    Caption { bounds: [352, 12, 112, 20]; sizePt: typeCaption; ink: root.off ? palette.warning : palette.phantomTransient;
+              text: root.off ? "Bypassed" : (! root.live ? "No data" : (telemetry.fade < 1 ? format ("Fade %.0f%%", telemetry.fade * 100) : "Live")); }
+    Stack {
+        bounds: [48, 40, 416, 120]; hitShape: none; visible: root.live; opacity: root.off ? 0.6 : 1;
+        Component { drawing: Envelope; dry: true; reducedGpu: root.reducedGpu; reducedMotion: root.reducedMotion; count: telemetry.scopeCount;
+                    lows: telemetry.scopeInMin; highs: telemetry.scopeInMax; }
+        Component { drawing: Envelope; reducedGpu: root.reducedGpu; reducedMotion: root.reducedMotion; count: telemetry.scopeCount;
+                    lows: telemetry.scopeOutMin; highs: telemetry.scopeOutMax; }
+    }
+    Component { bounds: [16, 188, 248, 44]; drawing: Reading; large: true; label: "Peak Δ";
+                title: "Positive = less peak, before Output gain";
+                figure: root.live ? format ("%+.1f dB", telemetry.peakReductionDb) : "—"; }
+    Component { bounds: [272, 188, 192, 44]; drawing: Reading; label: "Smear";
+                figure: root.live ? format ("%.1f ms", telemetry.smearMs) : "—"; }
+}
+
+drawing Response {
+    property frequencies: number[];
+    property delays: number[];
+    property magnitudes: number[];
+    property rate: number = 48000;
+    property taps: number = 0;
+    property duration: number = 0;
+    property grain: boolean = false;
+    property matched: boolean = false;
+    property lowDb: number = 0;
+    property highDb: number = 0;
+
+    let face: defaultFont.withHeight (12);
+    let ready: matched && rate > 40 && taps > 0 && len (frequencies) == 48 && len (delays) == 48 && len (magnitudes) == 48;
+    let limit: taps * 1000 / max (1, rate);
+    let lo: ! ready || grain ? 0 : floor (min (0, min (delays, 0, 48)));
+    let hi: ceil (max (1, max (duration, ! ready || grain ? limit : max (delays, 0, 48))));
+    let zero: 171 - 110 * (0 - lo) / (hi - lo);
+    let peak: max (grain ? 10 : 0, max (abs (lowDb), abs (highDb)));
+    let span: peak <= 0.02 ? 0.02 : (peak <= 0.05 ? 0.05 : (peak <= 0.1 ? 0.1 : (peak <= 0.25 ? 0.25 :
+              (peak <= 0.5 ? 0.5 : (peak <= 1 ? 1 : (peak <= 2 ? 2 : (peak <= 5 ? 5 :
+              10 * pow (2, max (0, ceil (log (max (1, peak / 10)) / log (2)))))))))));
+    let nyquist: max (21, rate / 2);
+    let scaleX: 368 / log (nyquist / 20);
+
+    line { from: [16, 42]; to: [40, 42]; stroke: palette.phantomTransient; strokeWidth: 2; }
+    text { bounds: [48, 32, 144, 20]; text: "Delay · ms"; justification: centerLeft; font: face; fill: palette.phantomTransient; }
+    line { from: [344, 42]; to: [368, 42]; stroke: palette.textMuted; strokeWidth: 1.5; dash: [2, 3]; }
+    text { bounds: [372, 32, 92, 20]; text: "Magnitude · dB"; justification: centerRight; font: face; fill: palette.textMuted; }
+    rect { bounds: [56, 60, 368, 112]; fill: palette.plot; }
+    group {
+        visible: ready;
+        repeat i in 0 .. 5 {
+            let f: [20, 100, 1000, 10000, nyquist][i];
+            let x: 56 + scaleX * log (f / 20);
+            let show: i == 4 || x < 375;
+            line { from: [x, 60]; to: [x, 172]; stroke: palette.grid; visible: show; }
+            text { bounds: [x - 24 + (i == 4 ? 6 : 0), 176, 48, 16]; font: face; fill: palette.textMuted; visible: show;
+                   text: i == 4 ? format ("%.4gk", nyquist / 1000) : ["20 Hz", "100", "1k", "10k"][i]; }
+        }
+        line { from: [56, 116]; to: [424, 116]; stroke: palette.boundary; }
+        repeat j in 0 .. 2 {
+            let y: 60 + 112 * j;
+            let guide: 116 + (2 * j - 1) * 0.01 * 55 / span;
+            line { from: [56, guide]; to: [424, guide]; stroke: palette.boundary; dash: [4, 4]; strokeOpacity: 0.6;
+                   visible: ! grain && span <= 0.25; }
+            text { bounds: [4, y - 8, 44, 16]; justification: centerRight; font: face; fill: palette.phantomTransient;
+                   text: format ("%.0f", j == 0 ? hi : lo); }
+            text { bounds: [432, y - 8, 44, 16]; justification: centerLeft; font: face; fill: palette.textMuted;
+                   text: format ("%+g", j == 0 ? span : -span); }
+        }
+        text { bounds: [432, 108, 44, 16]; justification: centerLeft; font: face; fill: palette.textMuted; text: "0"; }
+        text { bounds: [4, zero - 8, 44, 16]; justification: centerRight; font: face; fill: palette.phantomTransient;
+               visible: zero < 156 && zero > 76; text: "0"; }
+        repeat k in 0 .. 48 {
+            let x: 56 + scaleX * log (clamp (frequencies[k], 20, nyquist) / 20);
+            let ms: grain ? clamp (delays[k], 0, limit) : delays[k];
+            vertex { at: [x, zero - 110 * ms / (hi - lo)]; stroke: palette.phantomTransient; strokeWidth: 2; }
+            vertex { at: [x, 116 - 55 * magnitudes[k] / span]; stroke: palette.textMuted; strokeWidth: 1.5; dash: [2, 3]; }
+        }
+    }
+}
+
+component Dispersion : Component {
+    property grain: boolean = telemetry.shape == 3;
+    property matched: boolean = telemetry.kernelShownGeneration == telemetry.kernelGeneration && telemetry.kernelTaps > 0 &&
+                               telemetry.sampleRate > 40 && len (telemetry.kernelFreqHz) == 48 &&
+                               len (telemetry.kernelMagDb) == 48 && len (telemetry.kernelGroupDelayMs) == 48;
+    property within: boolean = telemetry.kernelRippleMinDb >= -0.01 && telemetry.kernelRippleMaxDb <= 0.01;
+    property prefix: string = telemetry.bypassed >= 0.5 ? "Kernel preview · " : (telemetry.fade < 1 ? "Target · " : "");
+    class: panel;
+    Caption { bounds: [16, 12, 160, 20]; text: "DISPERSION · MID"; justification: centerLeft; }
+    Caption { bounds: [176, 12, 288, 20]; sizePt: typeCaption; ink: palette.textMuted;
+              text: telemetry.sampleRate > 0 ? ["Fall", "Rise", "Scatter", "Littlewood Grain"][int (telemetry.shape)] +
+                    (telemetry.stereo == 1 ? " · M/S Wide" : " · Linked") : "—"; }
+    Component { bounds: [0, 0, 480, 192]; drawing: Response; cached: true;
+                frequencies: telemetry.kernelFreqHz; delays: telemetry.kernelGroupDelayMs; magnitudes: telemetry.kernelMagDb;
+                rate: telemetry.sampleRate; taps: telemetry.kernelTaps; duration: telemetry.smearMs;
+                lowDb: telemetry.kernelRippleMinDb; highDb: telemetry.kernelRippleMaxDb; matched: root.matched; grain: root.grain; }
+    Caption { bounds: [16, 196, 448, 18]; sizePt: typeCaption;
+              ink: root.matched && (root.grain || ! root.within) ? palette.threshold : palette.phantomTransient;
+              text: ! root.matched ? (telemetry.live ? "Updating" : "No data") : root.prefix +
+                    (root.grain ? format ("Littlewood Grain · Colored / Lo-fi · %.2f dB p-p", telemetry.kernelRippleMaxDb - telemetry.kernelRippleMinDb) :
+                    (root.within ? "Within ±0.01 dB" : "Outside ±0.01 dB")); }
+    Caption { bounds: [16, 214, 448, 18]; sizePt: typeCaption; ink: palette.textMuted;
+              text: root.matched ? format ("Min %+.3f dB     Max %+.3f dB     N %d", telemetry.kernelRippleMinDb,
+                                          telemetry.kernelRippleMaxDb, telemetry.kernelTaps) : "—"; }
+}
+
+drawing Levels {
+    use Panel { bounds: bounds; }
+    line { from: [16, 264]; to: [176, 264]; stroke: palette.outline; }
+}
+
+Column {
+    drawing: Chassis;
+    SuiteHeader {
+        id: header; preferredHeight: headerHeight;
+        serial: "02"; product: "PHANTOM TRANSIENT"; tint: palette.phantomTransient;
+        leftMode: "Linked"; rightMode: "M/S Wide";
+        mode <=> params.stereo; bypass <=> params.bypass;
+    }
+    Row {
+        padding: spaceMd; gap: spaceMd; flexGrow: 1;
+        Component {
+            class: panel; preferredWidth: 224;
+            Caption { bounds: [16, 16, 88, 32]; text: "Shape"; justification: centerLeft; }
+            TextButton {
+                id: shape; bounds: [112, 16, 96, 32]; drawing: Choice;
+                title: params.shape == 3 ? "Littlewood Grain · Colored / Lo-fi" : "Shape";
+                text: ["Fall", "Rise", "Scatter", "Grain"][int (params.shape)];
+                onClick: set (shapes.open, true);
+                Menu {
+                    id: shapes;
+                    MenuItem { text: "Fall"; ticked: params.shape == 0; onClick: set (params.shape, 0); }
+                    MenuItem { text: "Rise"; ticked: params.shape == 1; onClick: set (params.shape, 1); }
+                    MenuItem { text: "Scatter"; ticked: params.shape == 2; onClick: set (params.shape, 2); }
+                    MenuItem { text: "Littlewood Grain · Colored / Lo-fi"; ticked: params.shape == 3; onClick: set (params.shape, 3); }
+                }
+            }
+            Caption { bounds: [16, 56, 192, 20]; sizePt: typeCaption; ink: params.shape == 3 ? palette.threshold : palette.phantomTransient;
+                      text: ["Highs first", "Lows first", "Near-flat", "Littlewood Grain · Lo-fi"][int (params.shape)]; }
+            Caption { bounds: [16, 76, 192, 20]; sizePt: typeCaption; ink: palette.textMuted;
+                      text: ["Lows arrive last", "Highs arrive last", "Irregular delay", "Colored · snapped length"][int (params.shape)]; }
+            DialCell { bounds: [16, 104, 192, 192]; caption: "Smear"; tint: palette.phantomTransient;
+                       diameter: knobLg; dialTop: 36; valueTop: 156; valueWidth: 128;
+                       low: 1; high: 40; logarithmic: true; reset: 5; display: "%.1f ms"; amount <=> params.smear_ms; }
+            DialCell { bounds: [16, 312, 192, 152]; caption: "Focus"; tint: palette.phantomTransient;
+                       enabled: params.shape < 2; opacity: params.shape < 2 ? 1 : 0.55;
+                       diameter: knobMd; dialTop: 36; valueTop: 116; valueWidth: 128;
+                       low: 20; high: 1000; logarithmic: true; reset: 80; display: "%.0f Hz"; amount <=> params.focus_hz; }
+            Caption { bounds: [16, 472, 192, 24]; sizePt: typeCaption; ink: palette.textMuted;
+                      text: params.shape < 2 ? "Shared delay below Focus" : "Focus only in Fall / Rise"; }
+        }
+        Column {
+            preferredWidth: 480; gap: spaceMd;
+            Transient { preferredHeight: 248; reducedGpu: header.reducedGpu; reducedMotion: header.reducedMotion;
+                        title: telemetry.live ? format ("Mid peak reduction %+.1f dB, smear %.1f ms", telemetry.peakReductionDb, telemetry.smearMs) : "No data"; }
+            Dispersion { preferredHeight: 248;
+                         title: telemetry.kernelTaps > 0 && telemetry.kernelGeneration == telemetry.kernelShownGeneration ?
+                                format ("Mid kernel, %d taps, impulse peak %+.2f dB", telemetry.kernelTaps, telemetry.kernelDiracPeakDb) : "Updating"; }
+        }
+        Component {
+            drawing: Levels; preferredWidth: 192;
+            Caption { bounds: [16, 12, 80, 20]; sizePt: typeCaption; ink: palette.textMuted; text: "IN"; }
+            Caption { bounds: [96, 12, 80, 20]; sizePt: typeCaption; ink: palette.textMuted; text: "OUT"; }
+            Component { bounds: [16, 36, 80, 159]; drawing: StereoMeter;
+                        valid: telemetry.live || max (telemetry.inputPeakL, telemetry.inputPeakR) > 0;
+                        leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+            Component { bounds: [96, 36, 80, 159]; drawing: StereoMeter;
+                        valid: telemetry.live || max (telemetry.outputPeakL, telemetry.outputPeakR) > 0;
+                        leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+            Caption { bounds: [16, 204, 160, 16]; text: "RMS · dBFS"; sizePt: typeCaption; ink: palette.textMuted; }
+            Caption { bounds: [16, 224, 80, 24]; sizePt: typeValue;
+                      text: ! telemetry.live ? "—" : (telemetry.inputRms > 0 ? format ("%.1f", 20 * log10 (telemetry.inputRms)) : "−∞"); }
+            Caption { bounds: [96, 224, 80, 24]; sizePt: typeValue;
+                      text: ! telemetry.live ? "—" : (telemetry.outputRms > 0 ? format ("%.1f", 20 * log10 (telemetry.outputRms)) : "−∞"); }
+            DialCell { bounds: [16, 280, 160, 192]; caption: "Output"; tint: palette.phantomTransient;
+                       diameter: knobLg; dialTop: 36; valueTop: 156; valueWidth: 128;
+                       low: -24; high: 12; bipolar: true; reset: 0; display: "%+.1f dB"; amount <=> params.output_db; }
+            Caption { bounds: [16, 476, 160, 20]; text: "Post dispersion"; sizePt: typeCaption; ink: palette.textMuted; }
+        }
+    }
+}
