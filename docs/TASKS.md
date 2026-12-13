@@ -2,10 +2,7 @@
 
 | ID | Title | Owner | Status | Branch |
 |---|---|---|---|---|
-| `T-001` | Independent mathematical & DSP feasibility validation for IGNITION (Family 143) | Claude Opus | `COMPLETE` | `main` |
-| `T-002` | IGNITION DSP solver polish (`T3`/`T4`), ADAA Color stage, 24-voice SIMD bank & `ignition.models.json` | Claude Opus | `COMPLETE` | `main` |
-| `T-003` | Suite-wide `GUI_DESIGN_SYSTEM.md`, `tokens.yui` & `IGNITION_UI_SPEC.md` | Codex macOS | `COMPLETE` | `main` |
-| `T-004` | Shared `libs/sousa_ui` controls & IGNITION `.yui` + GLSL phase-space UI + headless renders | Codex Windows | `COMPLETE` | `main` |
-| `T-005` | IGNITION YUP `AudioProcessor`, chord allocator, `YuiView` editor shell, CMake & CTest wiring | Claude Opus | `COMPLETE` | `main` |
-| `T-006` | Phase 5 Windows x64 VST3 build, CTest, and `pluginval` strictness-5 validation | Antigravity Neon | `COMPLETE` | `main` |
-| `T-007` | Phase 6 Plugin #2: PHANTOM TRANSIENT (Family 076 + 179) math, kernel construction & DSP validation | Claude Opus | `IN_PROGRESS` | `dsp/T-007-phantom-transient` |
+| `T-001`–`T-006` | **01 IGNITION** — Math, SIMD, Design System, UI, YUP Processor, Windows VST3 + `pluginval` strictness-5 + Live 12 verified | All | `COMPLETE` | `main` |
+| `T-007` | **02 PHANTOM TRANSIENT** — Math, kernel construction & DSP validation (4,113/4,113 pass, 0.17% M4 CPU) | Claude Opus | `COMPLETE` | `main` |
+| `T-008` | **02 PHANTOM TRANSIENT** — Visual & YUI Architecture Spec (`docs/PHANTOM_TRANSIENT_UI_SPEC.md`) | Codex macOS | `IN_PROGRESS` | `gui-mac/T-008-phantom-ui-spec` |
+| `T-009` | **02 PHANTOM TRANSIENT** — YUP `AudioProcessor`, async kernel worker, `YuiView` editor shell, `phantom.models.json` & CMake/CTest | Claude Opus | `IN_PROGRESS` | `dsp/T-009-phantom-processor` |

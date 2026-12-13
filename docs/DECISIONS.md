@@ -32,3 +32,10 @@
   1. **Latch state tracking during Quench:** "Latched" tracks the actual singing cycle as Quench pulls it inward so a singing voice at Quench 45% remains visibly Latched rather than flickering to Igniting.
   2. **Smooth energy-based voice gain compensation:** Count active voices by energy rather than a hard latched integer to eliminate the `+9.5 dB` step jump when an 8-voice chord crosses Quench 50%.
   3. **Sample-grid locking at `fs/6, fs/4, fs/3`:** Accept and document the `+0.59 dB` / `-0.66 dB` amplitude and `3–10 cent` pull at exact submultiples (`8, 12, 16 kHz` at 48 kHz); normal musical pitches sit `≥ 21` cents away and do not lock at default Bloom.
+
+## ADR-008: PHANTOM TRANSIENT Contract Locked (Phase 6 — Plugin #2)
+- **Decision:** Lock PHANTOM TRANSIENT's 6-parameter contract (`HostID` 1–6: `shape`, `smear_ms`, `focus_hz`, `stereo`, `output_db`, `bypass`) and `PhantomTelemetryFrame` (pushed every 256 samples via `LockFreeTelemetryRing<PhantomTelemetryFrame, 64>`, plus static `KernelResponse` curves refreshed on `kernelGeneration` change):
+  1. **Positioning:** Ultraflat (`±0.01 dB` at $N \ge 256$), zero-latency (`0.0 ms`), 0%-distortion finite-window transient disperser. **No Mix knob** (avoids `-84 dB` comb nulls) and **no post-clipper**.
+  2. **Shapes (`HostID 1`):** `Fall`, `Rise`, `Scatter` (flat/near-flat real-valued stationary-phase FIR kernels), plus `Littlewood` (explicitly labeled **"Littlewood Grain"** character mode using the searched `±1` binary bank with `10–17 dB` lo-fi coloration).
+  3. **Stereo (`HostID 4`):** `Linked` (default, `0.00 dB` flat, mono-safe) and `M/S Wide` (`0.00 dB` flat mono sum, wide side dispersion).
+  4. **Off-thread kernel design:** Parameter changes affecting kernel design (`shape`, `smear_ms`, `focus_hz`, `stereo`) are quantized and designed asynchronously on a background worker thread, then crossfaded clicklessly over `30 ms` on the audio thread.
