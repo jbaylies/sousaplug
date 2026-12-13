@@ -107,3 +107,15 @@ if (SOUSA_DSP_BENCHMARKS)
     add_test (NAME triadic_validation_cpu COMMAND triadic_validation V13)
     set_tests_properties (triadic_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
+
+# ---- T-015: BLOOM MATRIX Ramanujan core, scattering, numerical radius + Crouzeix bound, findings-doc counterexamples, -
+# ----        bloom envelope vs energy model, RT60, non-explosion, stability certificate, block size, bypass, telemetry, -
+# ----        contract, real time (B1-B13; B14 = CPU benchmark) --------------------------------------------------------
+sousa_add_dsp_harness (bloom_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/bloom_validation.cpp")
+add_test (NAME bloom_validation
+          COMMAND bloom_validation B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13)
+set_tests_properties (bloom_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME bloom_validation_cpu COMMAND bloom_validation B14)
+    set_tests_properties (bloom_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
