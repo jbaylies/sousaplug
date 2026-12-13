@@ -3,13 +3,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 tokens {
-    radiusSm: 4;
-    radiusMd: 8;
-    radiusLg: 12;
-    spaceXs: 4;
-    spaceSm: 8;
-    spaceMd: 16;
-    spaceLg: 24;
+    property radiusSm: number = 4;
+    property radiusMd: number = 8;
+    property radiusLg: number = 12;
+    property spaceXs: number = 4;
+    property spaceSm: number = 8;
+    property spaceMd: number = 16;
+    property spaceLg: number = 24;
 }
 
 palette SousaplugDark {
