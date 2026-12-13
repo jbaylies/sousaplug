@@ -1,0 +1,229 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "tokens.yui";
+
+style {
+    :root { palette: SousaplugDark; }
+    .panel { drawing: Panel; }
+    .field { drawing: Choice; }
+}
+
+drawing Panel {
+    rect { bounds: bounds.reduced (0.5); cornerRadius: 12; fill: palette.surface; stroke: palette.outline; }
+}
+
+drawing Lettering {
+    property sizePt: number = 14;
+    property ink: color = palette.text;
+    text { bounds: bounds; text: self.text; font: defaultFont.withHeight (sizePt); fill: ink; justification: self.justification == "centerLeft" ? centerLeft : center; }
+}
+
+component Caption : Label {
+    drawing: Lettering;
+    justification: center;
+}
+
+drawing Precision {
+    property productTint: color = palette.accent;
+    property logScale: boolean = false;
+    property origin: number = 0;
+    property resetPosition: number = 0;
+    let r: bounds.width / 2 - 4;
+    let c: bounds.center;
+    let position: logScale ? log (value / minimum) / log (maximum / minimum) : normalized;
+    let angle: 135deg + position * 270deg;
+    let base: 135deg + origin * 270deg;
+    let mark: 135deg + resetPosition * 270deg;
+
+    circle { center: c; radius: r; stroke: palette.focus; strokeWidth: 2; visible: focused; }
+    arc { center: c; radius: r; from: 135deg; to: 405deg; stroke: palette.boundary; strokeWidth: 2; }
+    arc { center: c; radius: r; from: min (angle, base); to: max (angle, base);
+          stroke: productTint; strokeWidth: 3; cap: round; visible: abs (angle - base) > 0.001; }
+    repeat i in 0 .. 11 {
+        let a: 135deg + i * 27deg;
+        line { from: polar (c, r - 4, a); to: polar (c, r - 2, a); stroke: palette.boundary; }
+    }
+    line { from: polar (c, r - 3, mark); to: polar (c, r + 3, mark); stroke: palette.textMuted; strokeWidth: 2; }
+    circle { center: c; radius: r - 6;
+             fillGradient: linearGradient (pressed ? palette.plot : palette.surfaceRaised.brighter (0.08),
+                                           point (c.x, 9), palette.plot, point (c.x, bounds.height));
+             stroke: hovered ? palette.focus : palette.boundary; }
+    circle { center: c; radius: r - 9; stroke: palette.outline; }
+    line { from: polar (c, r * 0.43, angle); to: polar (c, r, angle); stroke: palette.text; cap: round; strokeWidth: 2.5; }
+}
+
+drawing ValueBox {
+    property sizePt: number = 16;
+    rect { bounds: bounds.reduced (1); cornerRadius: 4; fill: palette.plot;
+           stroke: focused ? palette.focus : (hovered ? palette.boundary : palette.outline); strokeWidth: focused ? 2 : 1; }
+    text { bounds: bounds.reduced (3); text: self.text; font: defaultFont.withHeight (sizePt); fill: palette.text; }
+}
+
+component DialCell : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property tint: color = palette.accent;
+    property low: number = 0;
+    property high: number = 100;
+    property reset: number = 0;
+    property logarithmic: boolean = false;
+    property bipolar: boolean = false;
+    property display: string = "%.0f%%";
+    property diameter: number = 72;
+    property dialTop: number = 36;
+    property valueTop: number = 104;
+    property valueWidth: number = 112;
+    property valueSize: number = 16;
+    property hasFocus: boolean = dial.focused || readout.focused;
+
+    Caption { bounds: [0, 0, root.width, min (32, root.dialTop + 4)]; text: root.caption; }
+    Slider {
+        id: dial;
+        bounds: [(root.width - root.diameter) / 2, root.dialTop, root.diameter, root.diameter];
+        title: root.caption;
+        drawing: Precision;
+        productTint: root.tint;
+        sliderType: rotaryVerticalDrag;
+        minimum: root.low; maximum: root.high; logScale: root.logarithmic;
+        defaultValue: root.reset;
+        origin: root.bipolar ? -root.low / (root.high - root.low) : 0;
+        resetPosition: root.logarithmic ? log (root.reset / root.low) / log (root.high / root.low) :
+                       (root.reset - root.low) / (root.high - root.low);
+        dragSensitivity: root.diameter / 160;
+        fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onPress: (e) => if (root.logarithmic && ! e.alt) {
+            take ();
+            drag (dial.value, clamp (start * pow (root.high / root.low, -dy * (shift ? 0.000625 : 0.00625)), root.low, root.high));
+        }
+        onWheel: (e) => if (! self.focused) take ();
+                        else if (root.logarithmic) {
+                            take ();
+                            set (dial.value, dial.value * pow (root.high / root.low, e.deltaY * (e.shift ? 0.002 : 0.02)));
+                        }
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "up" || e.key == "right") {
+                               take ();
+                               set (dial.value, root.logarithmic ? dial.value * pow (root.high / root.low, 0.01) :
+                                    dial.value + (root.high - root.low) * 0.01);
+                           }
+                           else if (e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.logarithmic ? dial.value * pow (root.high / root.low, -0.01) :
+                                    dial.value - (root.high - root.low) * 0.01);
+                           }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+    }
+    Label {
+        id: readout;
+        bounds: [(root.width - root.valueWidth) / 2, root.valueTop, root.valueWidth, max (32, root.valueSize + 12)];
+        drawing: ValueBox; sizePt: root.valueSize;
+        text: format (root.display, dial.value);
+        title: root.caption; wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+    }
+}
+
+drawing Segments {
+    property first: string = "A";
+    property second: string = "B";
+    property selection: number = 0;
+    property tint: color = palette.accent;
+    rect { bounds: bounds.reduced (1); cornerRadius: 7; fill: palette.plot;
+           stroke: focused ? palette.focus : palette.boundary; strokeWidth: focused ? 2 : 1; }
+    repeat i in 0 .. 2 {
+        let w: bounds.width / 2;
+        let cell: rect (i * w, 0, w, bounds.height);
+        rect { bounds: cell.reduced (2); cornerRadius: 5; fill: tint; visible: i == selection; }
+        text { bounds: cell; text: i == 0 ? first : second; font: defaultFont.withHeight (14);
+               fill: i == selection ? palette.onAccent : palette.text; }
+        line { from: [cell.x + 24, 26]; to: [cell.right - 24, 26]; stroke: palette.onAccent; visible: i == selection; }
+    }
+}
+
+drawing Power {
+    let tint: checked ? palette.warning : palette.accent;
+    rect { bounds: bounds.reduced (1); cornerRadius: 6; fill: palette.plot;
+           stroke: focused ? palette.focus : (checked ? tint : palette.boundary); strokeWidth: focused ? 2 : 1; }
+    text { bounds: [0, 0, 80, 32]; text: checked ? "Bypassed" : "Active"; fill: checked ? tint : palette.text;
+           font: defaultFont.withHeight (14); }
+    rect { bounds: [81, 9, 29, 14]; cornerRadius: 7; fill: palette.surfaceRaised; stroke: tint; }
+    circle { center: [checked ? 88 : 103, 16]; radius: 5; fill: tint; }
+}
+
+drawing DisplayButton {
+    rect { bounds: bounds.reduced (1); cornerRadius: 6; fill: pressed ? palette.plot : palette.surfaceRaised;
+           stroke: focused ? palette.focus : (hovered ? palette.textMuted : palette.outline); strokeWidth: focused ? 2 : 1; }
+    text { bounds: [2, 0, 70, 32]; text: self.text; font: defaultFont.withHeight (14); fill: palette.text; }
+    polygon { center: [79, 16]; sides: 3; radius: 4; angle: 90deg; fill: palette.textMuted; }
+}
+
+component SuiteHeader : Component {
+    property product: string = "";
+    property serial: string = "";
+    property tint: color = palette.accent;
+    property mode: number = 0;
+    property alias bypass <=> power.checked;
+    property leftMode: string = "";
+    property rightMode: string = "";
+    property reducedMotion: boolean = false;
+    property reducedGpu: boolean = false;
+
+    Caption { bounds: [16, 12, 88, 32]; text: "SOUSAPLUG"; sizePt: 14; ink: palette.textMuted; }
+    Caption { bounds: [108, 12, 36, 32]; text: root.serial; sizePt: 20; ink: root.tint; }
+    Caption { bounds: [150, 12, 220, 32]; text: root.product; sizePt: 20; justification: centerLeft; }
+    Component {
+        id: modes; title: root.mode == 0 ? root.leftMode : root.rightMode; bounds: [384, 12, 192, 32]; drawing: Segments;
+        selection: root.mode; first: root.leftMode; second: root.rightMode; tint: root.tint;
+        wantsKeyboardFocus: true;
+        onPress: (e) => set (root.mode, e.x < 96 ? 0 : 1);
+        onKeyPress: (e) => if (e.key == "left") { take (); set (root.mode, 0); }
+                           else if (e.key == "right") { take (); set (root.mode, 1); }
+                           else if (e.key == "space") { take (); set (root.mode, 1 - root.mode); }
+    }
+    TextButton {
+        bounds: [712, 12, 96, 32]; text: "Display"; drawing: DisplayButton;
+        onClick: set (options.open, true);
+        Menu {
+            id: options;
+            MenuItem { text: "Reduced motion"; ticked: root.reducedMotion; onClick: set (root.reducedMotion, ! root.reducedMotion); }
+            MenuItem { text: "Reduced GPU"; ticked: root.reducedGpu; onClick: set (root.reducedGpu, ! root.reducedGpu); }
+        }
+    }
+    ToggleButton { id: power; title: "Bypass"; bounds: [824, 12, 120, 32]; drawing: Power; }
+}
+
+drawing StereoMeter {
+    property leftPeak: number = 0;
+    property rightPeak: number = 0;
+    property framePeak: number = 0;
+    property valid: boolean = true;
+    let over: valid && max (leftPeak, rightPeak) >= 1;
+    repeat i in 0 .. 2 {
+        let x: 15 + i * 10;
+        let level: i == 0 ? leftPeak : rightPeak;
+        let h: valid ? 128 * clamp ((20 * log10 (max (level, 0.001)) + 60) / 66, 0, 1) : 0;
+        rect { bounds: [x, 7, 6, 128]; fill: palette.plot; }
+        rect { bounds: [x, 135 - h, 6, h]; fillGradient: linearGradient (palette.accent, point (0, 12), palette.accent.darker (0.55), point (0, 128)); }
+        rect { bounds: [x, 135 - h, 6, 2]; fill: level >= 1 ? palette.warning : palette.focus; visible: h > 2; }
+    }
+    repeat j in 0 .. 6 {
+        let db: [6, 0, -6, -12, -24, -60][j];
+        let y: 7 + (6 - db) * 128.0 / 66;
+        line { from: [36, y]; to: [42, y]; stroke: db == 0 ? palette.warning : palette.boundary; }
+        text { bounds: [43, max (0, y - 7), 27, 14]; text: j == 0 ? "+6" : format ("%d", db);
+               font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    }
+    text { bounds: [0, 139, 80, 20]; font: defaultFont.withHeight (13); fill: over ? palette.warning : palette.text;
+           text: ! valid ? "—" : (over ? "OVR" : (framePeak > 0 ? format ("%.1f dB", 20 * log10 (framePeak)) : "−∞ dB")); }
+}
+
+drawing Choice {
+    rect { bounds: bounds.reduced (1); cornerRadius: 4; fill: palette.surfaceRaised;
+           stroke: focused ? palette.focus : (hovered ? palette.text : palette.boundary); strokeWidth: focused ? 2 : 1; }
+    text { bounds: [7, 0, 72, 32]; text: self.text; justification: centerLeft; font: defaultFont.withHeight (13); fill: palette.text; }
+    line { from: [79, 14]; to: [84, 19]; stroke: palette.textMuted; strokeWidth: 1.5; }
+    line { from: [84, 19]; to: [89, 14]; stroke: palette.textMuted; strokeWidth: 1.5; }
+}

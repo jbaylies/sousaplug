@@ -1,0 +1,332 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+drawing Dynamics {
+    property explain: boolean = false;
+    use Panel { bounds: bounds; }
+    line { from: [746, 16]; to: [746, 144]; stroke: palette.outline; }
+    polygon { center: [652, 33]; radius: 4; sides: 3; angle: 90deg; fill: palette.threshold; }
+    text { bounds: [664, 25, 42, 16]; text: "50%"; fill: palette.threshold; font: defaultFont.withHeight (12); }
+    text { bounds: [470, 138, 364, 20]; text: "Past 50%, sustained voices release faster"; visible: explain;
+           fill: palette.threshold; font: defaultFont.withHeight (12); }
+}
+
+shader OrbitField {
+    fragment: "shaders/phase_space.frag";
+    property innerRadius: number = 0.5;
+    property dampingAmount: number = 0;
+    property saddlePoint: number = 0.5;
+    property innerTint: color = palette.threshold;
+    property outerTint: color = palette.ignition;
+}
+
+drawing OrbitGlow {
+    property ratio: number = 0.5;
+    property damping: number = 0;
+    property saddle: number = 0.5;
+    use OrbitField { bounds: bounds; innerRadius: ratio; dampingAmount: damping; saddlePoint: saddle; }
+}
+
+drawing Graticule {
+    rect { bounds: bounds; fill: palette.plot; }
+    repeat i in 0 .. 5 {
+        let p: 32 + 60 * i;
+        let extent: i % 2 == 0 ? 5 : 3;
+        line { from: [p, 12]; to: [p, 292]; stroke: palette.grid; }
+        line { from: [12, p]; to: [292, p]; stroke: palette.grid; }
+        line { from: [p, 152 - extent]; to: [p, 152 + extent]; stroke: palette.boundary; }
+        line { from: [152 - extent, p]; to: [152 + extent, p]; stroke: palette.boundary; }
+    }
+    text { bounds: [274, 129, 28, 20]; text: "+X"; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    text { bounds: [154, 4, 28, 20]; text: "+Y"; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    text { bounds: [10, 280, 96, 18]; text: "PHASE SPACE"; letterSpacing: 1; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+}
+
+drawing Orbit {
+    property ratio: number = 0.5;
+    property damping: number = 0;
+    property saddle: number = 0.5;
+    // Older retained points, packed x, y, age in ms. The provider breaks history on gaps.
+    property history: number[];
+    property rate: number = 48000;
+    property xs: number[];
+    property ys: number[];
+    property latched: boolean = false;
+    property up: number = 0;
+    property down: number = 0;
+    property solid: boolean = false;
+    property still: boolean = false;
+    let c: bounds.center;
+    let a: clamp (ratio, 0, 1);
+    let q: clamp (damping, 0, 1);
+    let s: clamp (saddle, 0.001, 0.999);
+    let m: (1 + a * a) / 2;
+    let h: (1 - a * a) / 2 * sqrt (max (0, 1 - q / s));
+
+    group {
+        visible: solid;
+        let fade: min (1, (1 - q) / (1 - s));
+        circle { center: c; radius: 120 * sqrt (m - h); stroke: palette.threshold; strokeOpacity: 0.45 * fade; }
+        circle { center: c; radius: 120 * sqrt (m + h); stroke: palette.ignition; strokeOpacity: 0.45 * fade; }
+    }
+    let strength: q > s ? 0.48 : 1;
+    circle { center: c; radius: 120 * a; stroke: palette.threshold; strokeWidth: 1.5; dash: [6, 4]; strokeOpacity: strength; }
+    circle { center: c; radius: 120; stroke: latched ? palette.ignition : palette.boundary; strokeWidth: 1.5;
+             strokeOpacity: strength * (latched ? 0.65 : 1); }
+    viewport {
+        bounds: bounds; viewBox: bounds;
+        let n: min (224, floor (len (history) / 3.0));
+        let kept: still ? 0 : min (n, solid ? 32 : 224);
+        repeat j in 0 .. kept {
+            let k: 3 * int (round (j * (n - 1) / max (1, kept - 1)));
+            let age: history[k + 2];
+            let last: j == kept - 1;
+            let x: last ? xs[0] : history[k + 3];
+            let y: last ? ys[0] : history[k + 4];
+            let nextAge: last ? 248000 / rate : history[k + 5];
+            let adjacent: (kept == n || last) && abs ((age - nextAge) * rate - 8000) < 8 &&
+                          hypot (x - history[k], y - history[k + 1]) < 0.25;
+            let p: point (152 + 120 * history[k], 152 - 120 * history[k + 1]);
+            let alpha: clamp (1 - 0.9 * age / 80, 0.1, 1);
+            line { from: p; to: [152 + 120 * x, 152 - 120 * y]; stroke: palette.ignition; strokeWidth: 2;
+                   strokeOpacity: alpha; visible: adjacent; }
+            circle { center: p; radius: 1.25; fill: palette.ignition; fillOpacity: alpha; visible: ! adjacent; }
+        }
+        repeat i in 0 .. (still ? 0 : 31) {
+            let p: point (152 + 120 * xs[i], 152 - 120 * ys[i]);
+            let next: point (152 + 120 * xs[i + 1], 152 - 120 * ys[i + 1]);
+            let joinable: hypot (next.x - p.x, next.y - p.y) < 30;
+            let alpha: max (0.1, 1 - 0.9 * (31 - i) * 8000 / (rate * 80));
+            line { from: p; to: next; stroke: palette.ignition; strokeWidth: 3; cap: round;
+                   strokeOpacity: alpha; visible: joinable; }
+            circle { center: p; radius: 1.6; fill: palette.ignition; fillOpacity: alpha; visible: ! joinable; }
+        }
+        let scale: 120 / max (1, max (abs (xs[31]), abs (ys[31])) * 120 / 149);
+        let head: point (152 + scale * xs[31], 152 - scale * ys[31]);
+        let angle: atan2 (-ys[31], xs[31]);
+        line { from: polar (head, 5, angle); to: polar (head, 13, angle); stroke: palette.ignition; strokeWidth: 3; strokeOpacity: up; visible: up > 0; }
+        line { from: polar (head, -5, angle); to: polar (head, -13, angle); stroke: palette.release; strokeWidth: 3; strokeOpacity: down; visible: down > 0; }
+        circle { center: head; radius: 3; fill: #ffffff; }
+    }
+}
+
+drawing Lattice {
+    property count: number = 0;
+    property focusIndex: number = 0;
+    property sizes: number[];
+    property states: number[];
+    property latch: number = 0;
+    property above: number = 0;
+    property strikeStrength: number[];
+    property releaseStrength: number[];
+    property strikes: number = 0;
+    property releases: number = 0;
+    repeat i in 0 .. 24 {
+        let x: 16 + 32 * (i % 4);
+        let y: 12 + 24 * floor (i / 4.0);
+        let r: 3 + 6 * clamp (sizes[i], 0, 1);
+        let state: states[i];
+        let bit: pow (2, i);
+        let active: floor (latch / bit) % 2 == 1;
+        let tone: state == 4 ? palette.release : (active || state == 2 ? palette.ignition : palette.textMuted);
+        line { from: [x - 3, y]; to: [x + 3, y]; stroke: palette.outline; strokeWidth: 2; visible: i >= count; }
+        group {
+            visible: i < count;
+            circle { center: [x, y]; radius: state == 0 ? 1 : r; stroke: tone; strokeWidth: 1.5; }
+            circle { center: [x, y]; radius: r - 2; stroke: tone; visible: state == 3; }
+            circle { center: [x, y]; radius: max (1, r - 4); fill: tone; visible: active; }
+            polygon { center: [x, y]; radius: 3; sides: 3; angle: state == 2 ? -90deg : 90deg; fill: tone; visible: state == 2 || state == 4; }
+            line { from: [x - 3, y - 11]; to: [x + 3, y - 11]; stroke: palette.threshold; visible: floor (above / bit) % 2 == 1; }
+            repeat j in 0 .. 2 {
+                let side: x + (j == 0 ? -13 : 13);
+                line { from: [side, y - 7]; to: [side, y + 7]; stroke: palette.text; strokeWidth: 2; visible: i == focusIndex; }
+                let dx: 3 - 6 * j;
+                line { from: [x, y - 10]; to: [x + dx, y - 6]; stroke: palette.ignition; strokeWidth: 2; strokeOpacity: len (strikeStrength) == 24 ? strikeStrength[i] : 1;
+                       visible: floor (strikes / bit) % 2 == 1; }
+                line { from: [x, y + 6]; to: [x + dx, y + 10]; stroke: palette.release; strokeWidth: 2; strokeOpacity: len (releaseStrength) == 24 ? releaseStrength[i] : 1;
+                       visible: floor (releases / bit) % 2 == 1; }
+            }
+        }
+    }
+}
+
+drawing Key {
+    property ratio: number = 0.5;
+    let face: defaultFont.withHeight (13);
+    line { from: [4, 10]; to: [34, 10]; stroke: palette.threshold; strokeWidth: 2; dash: [6, 4]; }
+    line { from: [4, 30]; to: [34, 30]; stroke: palette.boundary; strokeWidth: 2; }
+    text { bounds: [40, 0, 84, 20]; text: format ("r1    %.2f", ratio); font: face; fill: palette.text; }
+    text { bounds: [40, 20, 84, 20]; text: "r2    1.00"; font: face; fill: palette.text; }
+}
+
+component PhaseSpace : Row {
+    // Optional 24-slot presentation envelopes. Empty arrays show frozen frame events.
+    property strikeAlpha: number[];
+    property releaseAlpha: number[];
+    property trail: number[];
+    property bypassed: boolean = false;
+    property valid: boolean = false;
+    property still: boolean = false;
+    property solid: boolean = false;
+    property chord: boolean = false;
+    property index: integer = 0;
+    property slots: number = 0;
+    property mask: number = 0;
+    // Popcount(n) = n - sum(floor(n / 2^k)), k >= 1. Ignore unused slots.
+    property bits: number = root.mask % pow (2, root.slots);
+    property total: number = root.bits
+        - floor (root.bits / 2) - floor (root.bits / 4) - floor (root.bits / 8)
+        - floor (root.bits / 16) - floor (root.bits / 32) - floor (root.bits / 64)
+        - floor (root.bits / 128) - floor (root.bits / 256) - floor (root.bits / 512)
+        - floor (root.bits / 1024) - floor (root.bits / 2048) - floor (root.bits / 4096)
+        - floor (root.bits / 8192) - floor (root.bits / 16384) - floor (root.bits / 32768)
+        - floor (root.bits / 65536) - floor (root.bits / 131072) - floor (root.bits / 262144)
+        - floor (root.bits / 524288) - floor (root.bits / 1048576) - floor (root.bits / 2097152)
+        - floor (root.bits / 4194304) - floor (root.bits / 8388608) - floor (root.bits / 16777216);
+    class: panel; padding: spaceMd; gap: spaceMd;
+    Stack {
+        preferredWidth: 304; hitShape: none; opacity: root.bypassed ? 0.65 : 1;
+        Component { drawing: Graticule; cached: true; }
+        Component {
+            drawing: OrbitGlow; visible: root.valid && ! root.solid;
+            ratio: telemetry.rho; damping: telemetry.quench; saddle: telemetry.quenchSaddleNode;
+        }
+        Component {
+            drawing: Orbit; visible: root.valid;
+            ratio: telemetry.rho; damping: telemetry.quench; saddle: telemetry.quenchSaddleNode;
+            history: root.trail; rate: max (1, telemetry.sampleRate);
+            xs: telemetry.traceX; ys: telemetry.traceY;
+            still: root.still; solid: root.solid;
+            latched: floor (root.mask / pow (2, root.index)) % 2 == 1;
+            up: floor (telemetry.ignitionEventMask / pow (2, root.index)) % 2 == 1 ?
+                (len (root.strikeAlpha) == 24 ? root.strikeAlpha[root.index] : 1) : 0;
+            down: floor (telemetry.releaseEventMask / pow (2, root.index)) % 2 == 1 ?
+                  (len (root.releaseAlpha) == 24 ? root.releaseAlpha[root.index] : 1) : 0;
+        }
+    }
+    Component {
+        preferredWidth: 128;
+        Caption { bounds: [0, 0, 128, 24]; sizePt: 16;
+                  text: root.valid ? format (telemetry.voiceFreqHz[root.index] < 1000 ? "%02d   %.1f Hz" : "%02d   %.0f Hz",
+                                             root.index + 1, telemetry.voiceFreqHz[root.index]) : "—"; }
+        Caption { bounds: [0, 24, 128, 24]; ink: palette.ignition;
+                  text: root.valid ? ["Silent", "Resonating", "Igniting", "Latched", "Quenching"][int (telemetry.voiceState[root.index])] : "No data"; }
+        Caption { bounds: [0, 48, 128, 24]; ink: palette.textMuted;
+                  text: root.valid ? format ("%d / %d latched", root.total, root.slots) : "—"; }
+        Component {
+            bounds: [0, 80, 128, 144]; drawing: Lattice; visible: root.valid && root.chord;
+            count: root.slots; focusIndex: root.index; sizes: telemetry.voiceRadius; states: telemetry.voiceState;
+            latch: root.mask; above: telemetry.aboveThresholdMask;
+            strikeStrength: root.strikeAlpha; releaseStrength: root.releaseAlpha;
+            strikes: telemetry.ignitionEventMask; releases: telemetry.releaseEventMask;
+        }
+        Component { bounds: [0, root.chord ? 232 : 80, 128, 40]; drawing: Key; ratio: telemetry.rho; visible: root.valid; }
+        Component {
+            bounds: [0, 136, 128, 136]; visible: ! root.chord && root.valid;
+            Caption { bounds: [0, 0, 128, 20]; text: "PEAK  /  dBFS"; ink: palette.textMuted; sizePt: 12; }
+            Caption { bounds: [0, 24, 128, 24]; text: telemetry.inputPeak > 0 ? format ("IN    %.1f", 20 * log10 (telemetry.inputPeak)) : "IN    −∞"; }
+            Caption { bounds: [0, 48, 128, 24]; text: telemetry.outputPeak > 0 ? format ("OUT    %.1f", 20 * log10 (telemetry.outputPeak)) : "OUT    −∞"; }
+            Caption { bounds: [0, 96, 128, 20]; text: "+X   RIGHT"; ink: palette.textMuted; sizePt: 12; }
+            Caption { bounds: [0, 116, 128, 20]; text: "+Y   UP"; ink: palette.textMuted; sizePt: 12; }
+        }
+        Caption { bounds: [0, 276, 128, 28]; ink: palette.threshold;
+                  text: ! root.valid ? "—" : (abs (telemetry.quench - telemetry.quenchSaddleNode) <= 0.005 ? "At saddle" :
+                        (telemetry.quench < telemetry.quenchSaddleNode ? "Sustain" : "Quench")); }
+    }
+}
+
+Column {
+    drawing: Chassis;
+    SuiteHeader {
+        id: header; preferredHeight: headerHeight;
+        serial: "01"; product: "IGNITION"; tint: palette.ignition;
+        leftMode: "Single"; rightMode: "Chord";
+        mode <=> params.mode; bypass <=> params.bypass;
+    }
+    Column {
+        padding: spaceMd; gap: spaceMd; flexGrow: 1;
+        Row {
+            preferredHeight: 336; gap: spaceMd;
+            Stack {
+                class: panel; preferredWidth: 224;
+                if (params.mode == 0) {
+                    Component {
+                        DialCell { bounds: [0, 16, 224, 228]; caption: "Frequency"; tint: palette.ignition;
+                                   diameter: knobLg; dialTop: 44; valueTop: 172; valueWidth: 192; valueSize: typeDisplay;
+                                   low: 20; high: 16000; logarithmic: true; reset: 110;
+                                   display: params.freq < 1000 ? "%.1f Hz" : "%.0f Hz"; amount <=> params.freq; }
+                        Caption { bounds: [0, 276, 224, 24]; text: "Independent L / R"; ink: palette.textMuted; }
+                    }
+                }
+                if (params.mode == 1) {
+                    Component {
+                        Caption { bounds: [16, 22, 92, 32]; text: "Voices"; justification: centerLeft; }
+                        Slider { bounds: [112, 22, 96, 32]; title: "Voices";
+                                 sliderType: incDecButtons; minimum: 1; maximum: 24; interval: 1; defaultValue: 6; value <=> params.voices; }
+                        Caption { bounds: [16, 74, 92, 32]; text: "Source"; justification: centerLeft; }
+                        ComboBox { bounds: [112, 74, 96, 32]; title: "Source";
+                                 class: field; items: ["MIDI", "Root+Scale"]; selectedIndex <=> params.chord_source; }
+                        Caption { bounds: [16, 126, 92, 32]; text: "Root"; justification: centerLeft; ink: params.chord_source == 1 ? palette.text : palette.textMuted; }
+                        ComboBox { bounds: [112, 126, 96, 32]; title: "Root"; enabled: params.chord_source == 1; opacity: params.chord_source == 1 ? 1 : 0.55;
+                                 class: field; items: ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]; selectedIndex <=> params.chord_root; }
+                        Caption { bounds: [16, 178, 92, 32]; text: "Scale"; justification: centerLeft; ink: params.chord_source == 1 ? palette.text : palette.textMuted; }
+                        ComboBox { bounds: [112, 178, 96, 32]; title: "Scale"; enabled: params.chord_source == 1; opacity: params.chord_source == 1 ? 1 : 0.55;
+                                 class: field; items: ["Maj", "Min", "Maj7", "Min7", "Major", "Minor", "Pentatonic", "Chromatic"]; selectedIndex <=> params.chord_scale; }
+                        Caption { bounds: [16, 230, 92, 32]; text: "Base Octave"; justification: centerLeft; ink: params.chord_source == 1 ? palette.text : palette.textMuted; }
+                        Slider { bounds: [112, 230, 96, 32]; title: "Base Octave"; enabled: params.chord_source == 1; opacity: params.chord_source == 1 ? 1 : 0.55;
+                                 sliderType: incDecButtons; minimum: 0; maximum: 6; interval: 1; defaultValue: 2; value <=> params.chord_octave; }
+                        Caption { bounds: [16, 282, 92, 32]; text: "Spread"; justification: centerLeft; ink: params.chord_source == 1 ? palette.text : palette.textMuted; }
+                        Slider { bounds: [112, 282, 96, 32]; title: "Spread"; enabled: params.chord_source == 1; opacity: params.chord_source == 1 ? 1 : 0.55;
+                                 sliderType: incDecButtons; minimum: 1; maximum: 4; interval: 1; defaultValue: 2; value <=> params.chord_spread; }
+                        Caption { bounds: [16, 108, 192, 16]; text: "From held notes"; visible: params.chord_source == 0; sizePt: typeCaption; ink: palette.threshold; }
+                    }
+                }
+            }
+            PhaseSpace {
+                id: phase; title: format ("Phase space, %d active", telemetry.activeVoiceOrModeCount);
+                preferredWidth: 480; still: header.reducedMotion; solid: header.reducedGpu;
+                bypassed: params.bypass;
+                chord: params.mode == 1; index: telemetry.focusVoice; slots: telemetry.numVoices; mask: telemetry.latchedMask;
+                valid: telemetry.mode == params.mode && telemetry.sequence >= 0 && telemetry.sampleRate > 0 &&
+                       telemetry.focusVoice >= 0 && telemetry.focusVoice < telemetry.numVoices && telemetry.numVoices <= 24;
+            }
+            Component {
+                class: panel; preferredWidth: 192;
+                Caption { bounds: [16, 12, 80, 20]; text: "INPUT"; sizePt: typeCaption; ink: palette.textMuted; }
+                Component { bounds: [16, 33, 80, 159]; drawing: StereoMeter;
+                            valid: telemetry.sampleRate > 0 && telemetry.sequence >= 0;
+                            leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+                Caption { bounds: [96, 12, 80, 20]; text: "OUTPUT"; sizePt: typeCaption; ink: palette.textMuted; }
+                Component { bounds: [96, 33, 80, 159]; drawing: StereoMeter;
+                            valid: telemetry.sampleRate > 0 && telemetry.sequence >= 0;
+                            leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+                DialCell { bounds: [16, 184, 80, 144]; caption: "Output"; tint: palette.ignition;
+                           dialTop: 24; valueWidth: 78; valueSize: 14; low: -48; high: 12; bipolar: true;
+                           display: "%.1f dB"; amount <=> params.output_db; }
+                DialCell { bounds: [96, 184, 80, 144]; caption: "Mix"; tint: palette.ignition;
+                           dialTop: 24; valueWidth: 78; valueSize: 14; reset: 100; amount <=> params.mix; }
+            }
+        }
+        Row {
+            drawing: Dynamics; explain: quench.hasFocus; preferredHeight: 160; gap: spaceStep;
+            DialCell { preferredWidth: 176; caption: "Ignite Threshold"; tint: palette.ignition;
+                       low: -60; high: 0; reset: -24; display: "%.1f dBFS"; amount <=> params.ignite_db; }
+            DialCell { preferredWidth: 176; caption: "Hysteresis"; tint: palette.ignition;
+                       reset: 50; amount <=> params.hysteresis; }
+            DialCell { preferredWidth: 176; caption: "Bloom"; tint: palette.ignition;
+                       low: 0.005; high: 0.2; logarithmic: true; reset: 0.03; display: "μ  %.3f"; amount <=> params.bloom; }
+            DialCell { id: quench; preferredWidth: 176; caption: "Quench"; tint: palette.ignition;
+                       amount <=> params.quench; }
+            DialCell { preferredWidth: 176; caption: "Color"; tint: palette.ignition;
+                       reset: 25; amount <=> params.color; }
+        }
+    }
+}
