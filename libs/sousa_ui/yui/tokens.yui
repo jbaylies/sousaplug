@@ -1,24 +1,64 @@
-// Sousaplug shared design tokens & baseline scientific-instrument palette
 // Copyright (C) 2026 John Baylies (Sousaplug)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 tokens {
+    property spaceXs: number = 4;
+    property spaceSm: number = 8;
+    property spaceStep: number = 12;
+    property spaceMd: number = 16;
+    property spaceLg: number = 24;
+    property spaceXl: number = 32;
+
     property radiusSm: number = 4;
     property radiusMd: number = 8;
     property radiusLg: number = 12;
-    property spaceXs: number = 4;
-    property spaceSm: number = 8;
-    property spaceMd: number = 16;
-    property spaceLg: number = 24;
+    property lineFine: number = 1;
+    property lineFocus: number = 2;
+    property lineArc: number = 3;
+
+    property typeCaption: number = 12;
+    property typeLabel: number = 14;
+    property typeValue: number = 16;
+    property typeTitle: number = 20;
+    property typeDisplay: number = 28;
+
+    property headerHeight: number = 56;
+    property targetMin: number = 32;
+    property knobSm: number = 48;
+    property knobMd: number = 72;
+    property knobLg: number = 112;
+    property hoverMs: number = 80;
+    property eventMs: number = 160;
+    property peakHoldMs: number = 600;
 }
 
 palette SousaplugDark {
+    colors: "#0d0f14 #4cc9f0 #e6ebf5";
+    mode: dark;
     background: #0d0f14;
     surface: #151922;
     surfaceRaised: #1d2330;
-    outline: #2d364a;
+    outline: #344057;
     text: #e6ebf5;
-    textMuted: #8c98b0;
+    textMuted: #a1aec4;
     accent: #4cc9f0;
     onAccent: #081018;
+
+    plot: #080d14;
+    grid: #243248;
+    boundary: #72849e;
+    focus: #c7edff;
+    threshold: #ffd477;
+    release: #91caff;
+    warning: #ff9078;
+
+    ignition: #ff995c;
+    phantomTransient: #78d9ff;
+    dimensionalShatter: #a8a1ff;
+    triadicPhantasm: #f2a1de;
+    bloomMatrix: #70e0ae;
+    salemFractalizer: #efcc69;
+    velvetTorus: #d5a2ff;
+    vortexSheet: #59ded7;
+    ecosystem: #b3d978;
 }
