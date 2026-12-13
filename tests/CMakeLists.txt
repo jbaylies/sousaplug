@@ -119,3 +119,15 @@ if (SOUSA_DSP_BENCHMARKS)
     add_test (NAME bloom_validation_cpu COMMAND bloom_validation B14)
     set_tests_properties (bloom_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
+
+# ---- T-017: SALEM FRACTALIZER quartic Salem catalogue + traces + beta-expansions, findings-doc claims tested as stated, -
+# ----        choir crystallisation (and its absence at the Salem detents), detent magnet, clean silence, aliasing,       -
+# ----        latency, DC / stereo, non-explosion, block size, bypass, telemetry, contract, real time (F1-F14; F15 = CPU) -
+sousa_add_dsp_harness (salem_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/salem_validation.cpp")
+add_test (NAME salem_validation
+          COMMAND salem_validation F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14)
+set_tests_properties (salem_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME salem_validation_cpu COMMAND salem_validation F15)
+    set_tests_properties (salem_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()

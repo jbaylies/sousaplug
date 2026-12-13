@@ -31,6 +31,7 @@ option (SOUSA_PLUGIN_PHANTOM_TRANSIENT "Build PHANTOM TRANSIENT plugin" ON)
 option (SOUSA_PLUGIN_DIMENSIONAL_SHATTER "Build DIMENSIONAL SHATTER plugin" ON)
 option (SOUSA_PLUGIN_TRIADIC_PHANTASM "Build TRIADIC PHANTASM plugin" ON)
 option (SOUSA_PLUGIN_BLOOM_MATRIX "Build BLOOM MATRIX plugin" ON)
+option (SOUSA_PLUGIN_SALEM_FRACTALIZER "Build SALEM FRACTALIZER plugin" ON)
 
 # Pinned YUP submodule (never build YUP's own tests/examples from Sousaplug)
 set (YUP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -57,6 +58,9 @@ if (SOUSA_PLUGIN_TRIADIC_PHANTASM)
 endif()
 if (SOUSA_PLUGIN_BLOOM_MATRIX)
     add_subdirectory (plugins/bloom_matrix)
+endif()
+if (SOUSA_PLUGIN_SALEM_FRACTALIZER)
+    add_subdirectory (plugins/salem_fractalizer)
 endif()
 
 # Unit tests
