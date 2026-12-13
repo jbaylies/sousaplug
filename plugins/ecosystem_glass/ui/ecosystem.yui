@@ -1,0 +1,375 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    rect { bounds: [514, 13, 184, 30]; cornerRadius: 6; fill: palette.plot; stroke: palette.outline; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+component Control : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property low: number = 0;
+    // Allow the full Hz range before the instance bindings initialise.
+    property high: number = 20000;
+    property reset: number = 0;
+    property display: string = "%.0f%%";
+    property bipolar: boolean = false;
+    property midpoint: number = (low + high) / 2;
+    property exponent: number = log (0.5) / log ((midpoint - low) / (high - low));
+
+    Caption { bounds: [0, 0, root.width, 20]; text: root.caption; }
+    Slider {
+        id: dial; bounds: [(root.width - 48) / 2, 20, 48, 48];
+        title: root.caption; sliderType: rotaryVerticalDrag;
+        drawing: Precision; productTint: palette.ecosystem;
+        origin: root.bipolar ? -root.low / (root.high - root.low) : 0;
+        maximum: root.high; minimum: root.low; defaultValue: root.reset; skew: root.exponent;
+        resetPosition: pow ((root.reset - root.low) / (root.high - root.low), root.exponent);
+        dragSensitivity: 48.0 / 160; fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+                           else if (e.key == "up" || e.key == "right" || e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.low + (root.high - root.low) * pow (clamp (
+                                    pow ((dial.value - root.low) / (root.high - root.low), root.exponent) +
+                                    (e.key == "up" || e.key == "right" ? 0.01 : -0.01), 0, 1), 1 / root.exponent));
+                           }
+    }
+    Label {
+        id: readout; bounds: [(root.width - 84) / 2, 68, 84, 32];
+        drawing: ValueBox; title: root.caption; text: format (root.display, dial.value); sizePt: 14;
+        wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+    }
+}
+
+
+drawing Organism {
+    property population: number[];
+    property gain: number[];
+    property levels: number[];
+    property complexes: number[];
+    property rate: number[];
+    property flux: number[];
+    property mass: number[];
+    property trailX: number[];
+    property trailY: number[];
+    property ox: number = 0;
+    property oy: number = 0;
+    property epsilon: number = 0;
+    property total: number = 0;
+    property speed: number = 1;
+    property phase: number = 0;
+    property still: boolean = false;
+    property economy: boolean = false;
+    let lime: palette.ecosystem;
+    let small: defaultFont.withHeight (12);
+    let c: point (117, 141);
+    let pulse: still || economy ? 0 : (1 - speed) * sin (phase);
+    rect { bounds: bounds; cornerRadius: 10; fill: palette.plot; stroke: palette.outline; }
+    text { bounds: [14, 5, 150, 22]; justification: centerLeft; text: "REACTION CYCLE"; font: defaultFont.withHeight (14); fill: lime; }
+    text { bounds: [196, 5, 122, 22]; text: format ("Rate   %.0f%%", speed * 100); font: small; fill: palette.textMuted; }
+    circle { center: c; radius: 112; visible: ! economy;
+             fillGradient: radialGradient (lime.withAlpha (0.12 + pulse * 0.08), c, lime.withAlpha (0), 112); }
+    repeat i in 0 .. 4 {
+        let a: -90deg + i * 90deg;
+        let node: polar (c, 94, a);
+        let heat: rate[i] > 0 ? palette.threshold : palette.release;
+        let w: 0.8 + 1.9 * clamp (flux[i], 0, 3);
+        arc { center: c; radius: 94; from: a + 10deg; to: a + 77deg; stroke: heat; strokeWidth: w + 7;
+              strokeOpacity: 0.13 + 0.11 * rate[i] + 0.04 * pulse; visible: ! economy; }
+        arc { center: c; radius: 94; from: a + 10deg; to: a + 77deg; stroke: heat; strokeWidth: w;
+              strokeOpacity: 0.74 + 0.22 * rate[i] + pulse * 0.08; }
+        polygon { center: polar (c, 94, a + 78deg); sides: 3; radius: 5.5; angle: a + 168deg; fill: heat; }
+        circle { center: node; radius: 15; fill: palette.surfaceRaised; stroke: lime; }
+        text { bounds: [node.x - 14, node.y - 13, 28, 16]; text: format ("R%d", i); font: small; fill: palette.text; }
+        // Four positions in band order. Area encodes the stoichiometric coefficient.
+        repeat j in 0 .. 4 {
+            let count: complexes[4 * i + j];
+            circle { center: [node.x - 7.5 + 5 * j, node.y + 7]; radius: count > 0 ? 1.4 * sqrt (count) : 1;
+                     fill: count > 0 ? lime : palette.boundary; }
+        }
+        let p: polar (c, 45, a - 45deg);
+        let r: min (31, 28 * population[i]);
+        circle { center: p; radius: r + 5; visible: ! economy;
+                 fillGradient: radialGradient (lime.withAlpha (0.27 * levels[i]), p, lime.withAlpha (0), r + 5); }
+        circle { center: p; radius: r; fill: lime; fillOpacity: 0.05 + levels[i] * 0.13; stroke: lime; strokeOpacity: 0.8; }
+        arc { center: p; radius: max (0, r - 3); from: 205deg; to: 205deg + 130deg * levels[i]; stroke: lime; strokeWidth: 2; cap: round; visible: r > 5 && levels[i] > 0; }
+        text { bounds: [p.x - 32, p.y - 16, 64, 16]; text: ["Sub", "Low-Mid", "Presence", "Air"][i]; font: small; fill: palette.text; }
+        text { bounds: [p.x - 32, p.y, 64, 16]; text: format ("%+.1f", gain[i]); font: defaultFont.withHeight (14); fill: lime; }
+    }
+    let o: point (273, 98);
+    circle { center: o; radius: 37; stroke: palette.boundary; }
+    circle { center: o; radius: 19; stroke: palette.grid; }
+    line { from: [236, 98]; to: [310, 98]; stroke: palette.grid; }
+    line { from: [273, 61]; to: [273, 135]; stroke: palette.grid; }
+    repeat k in 0 .. (still ? 0 : 63) {
+        let q: k + 1;
+        // Limit the radius while preserving the direction of large excursions.
+        let s: 35 / max (0.135, sqrt (trailX[k] * trailX[k] + trailY[k] * trailY[k]));
+        let u: 35 / max (0.135, sqrt (trailX[q] * trailX[q] + trailY[q] * trailY[q]));
+        line { from: [273 + trailX[k] * s, 98 - trailY[k] * s];
+               to: [273 + trailX[q] * u, 98 - trailY[q] * u];
+               stroke: lime; strokeOpacity: 0.2 + k * 0.012; strokeWidth: 1.6; cap: round; }
+    }
+    let scaleXY: 35 / max (0.135, sqrt (ox * ox + oy * oy));
+    circle { center: [273 + ox * scaleXY, 98 - oy * scaleXY]; radius: 3; fill: palette.focus; }
+    text { bounds: [231, 139, 84, 18]; text: "Orbit"; font: small; fill: palette.textMuted; }
+    text { bounds: [231, 177, 84, 18]; text: "Gain · dB"; font: small; fill: palette.textMuted; }
+    text { bounds: [231, 200, 84, 18]; text: format ("Mass  %.2f", total); font: small; fill: palette.text; }
+    text { bounds: [231, 221, 84, 18]; text: format ("ε  %.3f", epsilon); font: small; fill: palette.threshold; }
+    // Band-major histories are already fractions of the conserved total.
+    repeat t in 0 .. 64 {
+        let x: 12 + floor (t * 4.6875);
+        let dx: 12 + floor ((t + 1) * 4.6875) - x;
+        let b: mass[t];
+        let m: b + mass[64 + t];
+        let h: m + mass[128 + t];
+        repeat j in 0 .. 4 {
+            let y: 298 - 46 * [0, b, m, h][j];
+            let height: 46 * mass[64 * j + t];
+            rect { bounds: [x, y - height, dx, height]; fill: lime; fillOpacity: [0.36, 0.81, 0.22, 0.58][j]; }
+        }
+    }
+    repeat k in 0 .. 30 {
+        let y: 298 - 11.5 * epsilon;
+        line { from: [12 + 10 * k, y]; to: [18 + 10 * k, y]; stroke: palette.threshold; strokeWidth: 1.5; }
+    }
+}
+
+drawing HoldAge {
+    property age: number = 0;
+    property fraction: number = 0;
+    property decay: number = 0;
+    property held: boolean = false;
+    property clock: number = 1;
+    property history: number[];
+    property gaps: number[];
+    property edge: number[];
+    property economy: boolean = false;
+    let lime: palette.ecosystem;
+    let small: defaultFont.withHeight (12);
+    let c: point (122, 126);
+    let end: 155deg + 230deg * fraction;
+    let tip: polar (c, 76, end);
+    rect { bounds: bounds; cornerRadius: 10; fill: palette.plot; stroke: palette.outline; }
+    text { bounds: [14, 5, 108, 22]; justification: centerLeft; text: "HOLD AGE"; font: defaultFont.withHeight (14); fill: lime; }
+    rect { bounds: [156, 6, 76, 20]; cornerRadius: 10; fill: held ? lime : palette.grid; }
+    text { bounds: [156, 6, 76, 20]; text: held ? "Held" : (clock < 0.99 ? "Cooling" : "Open"); font: small; fill: held ? palette.onAccent : palette.text; }
+    circle { center: c; radius: 92; visible: ! economy;
+             fillGradient: radialGradient (lime.withAlpha (fraction * 0.24), c, lime.withAlpha (0), 92); }
+    repeat i in 0 .. 41 {
+        let a: 155deg + i * 5.75deg;
+        line { from: polar (c, 84, a); to: polar (c, i % 10 == 0 ? 94 : 89, a); stroke: a <= end ? lime : palette.boundary; }
+    }
+    arc { center: c; radius: 76; from: 155deg; to: 385deg; stroke: palette.grid; strokeWidth: 9; cap: round; }
+    arc { center: c; radius: 76; from: 155deg; to: end; stroke: lime; strokeWidth: 17; strokeOpacity: 0.12; visible: fraction > 0 && ! economy; cap: round; }
+    arc { center: c; radius: 76; from: 155deg; to: end; stroke: lime; strokeWidth: 9; strokeOpacity: 0.48 + 0.52 * clock; visible: fraction > 0; cap: round; }
+    circle { center: tip; radius: 5; fill: palette.text; stroke: palette.plot; }
+    text { bounds: [51, 82, 142, 54]; text: format ("%.0f%%", 100 * fraction); font: defaultFont.withHeight (44); fill: palette.text; }
+    text { bounds: [54, 133, 136, 20]; text: format ("Aged  %.2f s", age); font: defaultFont.withHeight (14); fill: palette.textMuted; }
+    text { bounds: [13, 166, 66, 18]; text: "Young"; font: small; fill: palette.textMuted; }
+    text { bounds: [165, 166, 66, 18]; text: "Fossil"; font: small; fill: palette.textMuted; }
+    text { bounds: [10, 186, 224, 26]; text: format ("Rings  %.2f s", decay); font: defaultFont.withHeight (20); fill: lime; }
+    repeat i in 0 .. 63 {
+        let x: 15 + i * 3.4;
+        let y: 250 - history[i] * 30;
+        line { from: [x, y]; to: [x + 3.4, 250 - history[i + 1] * 30]; stroke: lime; strokeWidth: 1.8; cap: round; }
+        rect { bounds: [x, y, 3.5, 250 - y]; fill: lime; fillOpacity: 0.13; }
+    }
+    line { from: [14, 251]; to: [230, 251]; stroke: palette.grid; }
+    text { bounds: [14, 264, 70, 24]; justification: centerLeft; text: "Edge modes"; font: small; fill: palette.textMuted; }
+    line { from: [94, 293]; to: [230, 293]; stroke: palette.boundary; }
+    repeat i in 0 .. 4 {
+        let x: 94 + 22 * gaps[i];
+        let h: 32 * sqrt (min (1, abs (edge[i])));
+        rect { bounds: [x - 4, 293 - h, 8, h]; fill: i == 0 ? lime : palette.release; }
+    }
+}
+
+drawing Glass {
+    property spins: number[];
+    property frost: number[];
+    property voices: number[];
+    property active: number = 0;
+    property economy: boolean = false;
+    let lime: palette.ecosystem;
+    let small: defaultFont.withHeight (12);
+    rect { bounds: bounds; cornerRadius: 10; fill: palette.plot; stroke: palette.outline; }
+    text { bounds: [14, 5, 130, 22]; justification: centerLeft; text: "SPIN GLASS"; font: defaultFont.withHeight (14); fill: lime; }
+    text { bounds: [157, 5, 92, 22]; text: format ("%.0f voices", active); font: small; fill: palette.text; }
+    repeat i in 0 .. 64 {
+        let x: 28.5 + 29 * (i % 8);
+        let y: 49.5 + 29 * floor (i / 8);
+        let p: point (x, y);
+        let ink: spins[i] == 0 ? palette.boundary : (spins[i] > 0 ? lime : palette.release);
+        let strength: min (1, sqrt (abs (spins[i]) * 12));
+        let ice: abs (frost[i]);
+        let v: voices[i];
+        rect { bounds: [x - 13, y - 13, 26, 26]; cornerRadius: 4; fill: ink; fillOpacity: 0.06 + 0.55 * strength;
+               stroke: ink; strokeOpacity: 0.14 + 0.7 * strength; }
+        polygon { center: p; sides: 4; radius: 12; angle: 0deg; stroke: ink; strokeOpacity: ice; fill: ink; fillOpacity: ice * 0.46; }
+        repeat j in 0 .. (economy ? 0 : 4) {
+            let a: j * 90deg + 45deg;
+            line { from: polar (p, 5, a); to: polar (p, 15, a); stroke: palette.focus; strokeOpacity: ice * 0.84; }
+        }
+        rect { bounds: [x - 12, y - 12, 9, 8]; fill: palette.plot; fillOpacity: 0.62; cornerRadius: 2; }
+        line { from: [x - 10, y - 8]; to: [x - 4, y - 8]; stroke: palette.text; strokeOpacity: 0.92; visible: spins[i] != 0; }
+        line { from: [x - 7, y - 11]; to: [x - 7, y - 5]; stroke: palette.text; strokeOpacity: 0.92; visible: spins[i] > 0; }
+        circle { center: p; radius: 4.5; fill: palette.plot; fillOpacity: 0.82; }
+        circle { center: p; radius: 1.5 + 2.7 * v; fill: palette.text; fillOpacity: min (1, 1.85 * v); }
+    }
+    text { bounds: [6, 276, 78, 20]; text: "− Spin"; font: small; fill: palette.release; }
+    text { bounds: [84, 276, 80, 20]; text: "+ Spin"; font: small; fill: lime; }
+    circle { center: [186, 286]; radius: 3; fill: palette.text; }
+    text { bounds: [192, 276, 50, 20]; text: "Voice"; font: small; fill: palette.text; }
+}
+
+drawing CompactMeter {
+    property leftPeak: number = 0;
+    property rightPeak: number = 0;
+    property framePeak: number = 0;
+    property valid: boolean = true;
+    let over: valid && max (leftPeak, rightPeak) >= 1;
+    repeat i in 0 .. 2 {
+        let x: 30 + i * 10;
+        let level: i == 0 ? leftPeak : rightPeak;
+        let h: valid ? 103 * clamp ((20 * log10 (max (level, 0.001)) + 60) / 66, 0, 1) : 0;
+        rect { bounds: [x, 7, 6, 103]; fill: palette.plot; }
+        rect { bounds: [x, 110 - h, 6, h]; fillGradient: linearGradient (palette.accent, point (0, 12), palette.accent.darker (0.55), point (0, 103)); }
+        rect { bounds: [x, 110 - h, 6, 2]; fill: level >= 1 ? palette.warning : palette.focus; visible: h > 2; }
+    }
+    repeat j in 0 .. 6 {
+        let db: [6, 0, -6, -12, -24, -60][j];
+        let y: 7 + (6 - db) * 103.0 / 66;
+        let left: j == 0 || j == 2;
+        line { from: [left ? 22 : 49, y]; to: [left ? 27 : 54, y]; stroke: db == 0 ? palette.warning : palette.boundary; }
+        text { bounds: [left ? 1 : 55, max (0, y - 7), 23, 14]; text: j == 0 ? "+6" : format ("%d", db);
+               font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    }
+    text { bounds: [0, 114, 80, 20]; font: defaultFont.withHeight (13); fill: over ? palette.warning : palette.text;
+           text: ! valid ? "—" : (over ? "OVR" : (framePeak > 0 ? format ("%.1f dB", 20 * log10 (framePeak)) : "−∞ dB")); }
+}
+
+drawing Deck {
+    rect { bounds: bounds.reduced (0.5); cornerRadius: 12; fill: palette.surface; stroke: palette.outline; }
+    line { from: [416, 10]; to: [416, 196]; stroke: palette.outline; }
+    line { from: [728, 112]; to: [728, 196]; stroke: palette.outline; }
+}
+
+drawing Spectrum {
+    property bands: number[];
+    property low: number = 0;
+    property mid: number = 0;
+    property high: number = 0;
+    rect { bounds: bounds; fill: palette.plot; cornerRadius: 6; }
+    text { bounds: [12, 2, 210, 18]; text: "OUTPUT   /   30 Hz – 16 kHz"; justification: centerLeft; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    text { bounds: [274, 2, 110, 18]; text: "−96 to 0 dB"; font: defaultFont.withHeight (12); fill: palette.textMuted; }
+    repeat i in 0 .. 48 {
+        let h: 58 * bands[i];
+        rect { bounds: [9 + i * 8, 81 - h, 6, h]; fillGradient: linearGradient (palette.ecosystem, point (0, 25), palette.ecosystem.darker (0.65), point (0, 81)); }
+    }
+    repeat i in 0 .. 3 {
+        let x: 8 + 384 * log (max (30, [low, mid, high][i]) / 30) / log (16000.0 / 30);
+        line { from: [x, 28]; to: [x, 82]; stroke: palette.focus; strokeWidth: 1.5; }
+        polygon { center: [x, 26]; sides: 3; radius: 4; angle: 90deg; fill: palette.focus; }
+    }
+}
+
+component EcosystemEditor : Component {
+    drawing: Chassis;
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = params.bypass >= 0.5 || (live && telemetry.bypassed >= 0.5);
+    property still: boolean = false;
+    property economy: boolean = false;
+
+    Caption { bounds: [16, 12, 88, 32]; text: "SOUSAPLUG"; ink: palette.textMuted; }
+    Caption { bounds: [108, 12, 36, 32]; text: "09"; sizePt: 20; ink: palette.ecosystem; }
+    Caption { bounds: [150, 12, 356, 32]; text: "ECOSYSTEM & GLASS MEMORY"; sizePt: 20; justification: centerLeft; }
+    Caption { bounds: [506, 12, 200, 32]; text: root.live ? format ("%.1f kHz   ·   %.0f samples", telemetry.sampleRate / 1000, telemetry.latencySamples) : "Waiting for audio"; ink: palette.textMuted; }
+    TextButton {
+        bounds: [712, 12, 96, 32]; text: "Display"; drawing: DisplayButton;
+        onClick: set (options.open, true);
+        Menu {
+            id: options;
+            MenuItem { text: "Reduced motion"; ticked: root.still; onClick: set (root.still, ! root.still); }
+            MenuItem { text: "Reduced GPU"; ticked: root.economy; onClick: set (root.economy, ! root.economy); }
+        }
+    }
+    ToggleButton { bounds: [824, 12, 120, 32]; title: "Bypass"; drawing: Power; checked <=> params.bypass; }
+    Caption { bounds: [12, 198, 836, 40]; visible: ! root.live; text: "Waiting for audio"; ink: palette.textMuted; }
+    Component {
+        bounds: [12, 64, 324, 310]; drawing: Organism; visible: root.live; opacity: root.off ? 0.45 : 1;
+        population: telemetry.population; gain: telemetry.gainDb; levels: telemetry.bandLevel;
+        complexes: telemetry.complexes; rate: telemetry.rate; flux: telemetry.flux;
+        mass: telemetry.populationHistory; total: telemetry.totalMass; epsilon: telemetry.permanenceFloor;
+        trailX: telemetry.orbitHistoryX; trailY: telemetry.orbitHistoryY; ox: telemetry.orbitX; oy: telemetry.orbitY;
+        speed: telemetry.hibernation; phase: telemetry.sequence * 256 * 1.6 / max (1, telemetry.sampleRate);
+        still: root.still; economy: root.economy;
+    }
+    Component {
+        bounds: [344, 64, 244, 310]; drawing: HoldAge; visible: root.live; opacity: root.off ? 0.45 : 1;
+        age: telemetry.glassAge; fraction: telemetry.fossilFraction; decay: telemetry.voiceT60;
+        held: telemetry.presence > 0.5; clock: telemetry.glassClock; history: telemetry.fossilHistory;
+        gaps: telemetry.edgeG; edge: telemetry.edgeX; economy: root.economy;
+    }
+    Component {
+        bounds: [596, 64, 260, 310]; drawing: Glass; visible: root.live; opacity: root.off ? 0.45 : 1;
+        spins: telemetry.spin; frost: telemetry.fossil; voices: telemetry.voice; active: telemetry.activeVoices; economy: root.economy;
+    }
+    Component {
+        bounds: [868, 64, 80, 310]; class: panel;
+        Caption { bounds: [0, 3, 80, 20]; text: "IN"; sizePt: typeCaption; }
+        Component { bounds: [0, 22, 80, 134]; drawing: CompactMeter; valid: root.live;
+                    leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+        Caption { bounds: [0, 156, 80, 20]; text: "OUT"; sizePt: typeCaption; }
+        Component { bounds: [0, 175, 80, 134]; drawing: CompactMeter; valid: root.live;
+                    leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+    }
+    Component {
+        bounds: [12, 382, 936, 206]; drawing: Deck;
+
+        Component {
+            bounds: [8, 110, 400, 88]; drawing: Spectrum; visible: root.live; opacity: root.off ? 0.45 : 1;
+            bands: telemetry.spectrum; low: telemetry.xoverLowHz; mid: telemetry.xoverMidHz; high: telemetry.xoverHighHz;
+        }
+        Control { bounds: [0, 2, 104, 100]; caption: "Metabolism";
+                  low: 0.1; high: 8; reset: 2; midpoint: 1; display: "%.2f Hz"; amount <=> params.metabolism_hz; }
+        Control { bounds: [104, 2, 104, 100]; caption: "Hunger";
+                  low: -100; high: 100; reset: 80; midpoint: 0; display: "%+.0f%%"; bipolar: true; amount <=> params.hunger; }
+        Control { bounds: [208, 2, 104, 100]; caption: "Depth";
+                  low: 0; high: 24; reset: 18; midpoint: 12; display: "%.1f dB"; amount <=> params.depth_db; }
+        Control { bounds: [312, 2, 104, 100]; caption: "Drive";
+                  low: 0; high: 100; reset: 0; amount <=> params.drive; }
+        Control { bounds: [416, 2, 104, 100]; caption: "Glass";
+                  low: 0; high: 100; reset: 40; amount <=> params.glass; }
+        Control { bounds: [520, 2, 104, 100]; caption: "Age Time";
+                  low: 0.2; high: 4; reset: 1; midpoint: 1; display: "%.2f s"; amount <=> params.age_time_s; }
+        Control { bounds: [624, 2, 104, 100]; caption: "Freeze";
+                  low: 0; high: 100; reset: 60; amount <=> params.freeze; }
+        Control { bounds: [728, 2, 104, 100]; caption: "Decay";
+                  low: 0.1; high: 2; reset: 0.4; midpoint: 0.4; display: "%.2f s"; amount <=> params.decay_s; }
+        Control { bounds: [832, 2, 104, 100]; caption: "Tune";
+                  low: -50; high: 50; reset: 0; midpoint: 0; display: "%+.0f ct"; bipolar: true; amount <=> params.tune_cents; }
+        Control { bounds: [416, 104, 104, 100]; caption: "Low X";
+                  low: 40; high: 400; reset: 120; midpoint: 120; display: "%.0f Hz"; amount <=> params.xover_low_hz; }
+        Control { bounds: [520, 104, 104, 100]; caption: "Mid X";
+                  low: 300; high: 3000; reset: 1000; midpoint: 1000; display: "%.0f Hz"; amount <=> params.xover_mid_hz; }
+        Control { bounds: [624, 104, 104, 100]; caption: "High X";
+                  low: 2000; high: 12000; reset: 5000; midpoint: 5000; display: "%.0f Hz"; amount <=> params.xover_high_hz; }
+        Control { bounds: [728, 104, 104, 100]; caption: "Mix";
+                  low: 0; high: 100; reset: 100; amount <=> params.mix; }
+        Control { bounds: [832, 104, 104, 100]; caption: "Output";
+                  low: -24; high: 12; reset: 0; midpoint: -6; display: "%+.1f dB"; bipolar: true; amount <=> params.output_db; }
+    }
+}
+
+EcosystemEditor {}
