@@ -96,3 +96,14 @@ if (SOUSA_DSP_BENCHMARKS)
     add_test (NAME shatter_validation_cpu COMMAND shatter_validation S11)
     set_tests_properties (shatter_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
 endif()
+
+# ---- T-013: TRIADIC PHANTASM trilinear Hilbert symbol, selectivity vs x^3, level law, aliasing, latency, ------------
+# ----        block size, bypass, sidechain, telemetry, contract, real time (V1-V12; V13 = CPU benchmark) ---------------
+sousa_add_dsp_harness (triadic_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/triadic_validation.cpp")
+add_test (NAME triadic_validation
+          COMMAND triadic_validation V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V11 V12)
+set_tests_properties (triadic_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME triadic_validation_cpu COMMAND triadic_validation V13)
+    set_tests_properties (triadic_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
