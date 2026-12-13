@@ -26,7 +26,7 @@ option (SOUSA_BUILD_TESTS "Build Sousaplug unit tests" ON)
 option (SOUSA_COPY_AFTER_BUILD "Copy built plugins to local system plugin folders" OFF)
 
 # Plugin enable toggles (vertical slice first, remaining 8 added as implemented)
-option (SOUSA_PLUGIN_IGNITION "Build IGNITION plugin" OFF)
+option (SOUSA_PLUGIN_IGNITION "Build IGNITION plugin" ON)
 
 # Pinned YUP submodule (never build YUP's own tests/examples from Sousaplug)
 set (YUP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
