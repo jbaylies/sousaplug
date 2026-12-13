@@ -7,4 +7,4 @@
 | `T-003` | Suite-wide `GUI_DESIGN_SYSTEM.md`, `tokens.yui` & `IGNITION_UI_SPEC.md` | Codex macOS | `COMPLETE` | `main` |
 | `T-004` | Shared `libs/sousa_ui` controls & IGNITION `.yui` + GLSL phase-space UI + headless renders | Codex Windows | `COMPLETE` | `main` |
 | `T-005` | IGNITION YUP `AudioProcessor`, chord allocator, `YuiView` editor shell, CMake & CTest wiring | Claude Opus | `COMPLETE` | `main` |
-| `T-006` | Phase 5 Windows x64 VST3 build, CTest, and `pluginval` strictness-5 validation | Antigravity Neon | `IN_PROGRESS` | `main` |
+| `T-006` | Phase 5 Windows x64 VST3 build, CTest, and `pluginval` strictness-5 validation | Antigravity Neon | `COMPLETE` | `main` |
