@@ -213,9 +213,9 @@ namespace detail
         return h;
     }
 
-    inline std::vector<double> littlewood (std::size_t wantN, std::size_t maxTaps)
+    /// Nearest bank entry in log terms, not above maxTaps (the shortest entry if none fits).
+    inline const LittlewoodEntry& littlewoodEntry (std::size_t wantN, std::size_t maxTaps) noexcept
     {
-        // nearest bank length in log terms, not above maxTaps
         const LittlewoodEntry* best = nullptr;
         double bestDist = 1e300;
         for (const auto& e : kLittlewoodBank)
@@ -229,12 +229,16 @@ namespace detail
                 best = &e;
             }
         }
-        if (best == nullptr)
-            best = &kLittlewoodBank[0];
-        std::vector<double> h (best->length);
-        const double s = 1.0 / std::sqrt (double (best->length));
-        for (std::size_t k = 0; k < best->length; ++k)
-            h[k] = littlewoodSign (*best, k) > 0 ? s : -s;
+        return best != nullptr ? *best : kLittlewoodBank[0];
+    }
+
+    inline std::vector<double> littlewood (std::size_t wantN, std::size_t maxTaps)
+    {
+        const auto& e = littlewoodEntry (wantN, maxTaps);
+        std::vector<double> h (e.length);
+        const double s = 1.0 / std::sqrt (double (e.length));
+        for (std::size_t k = 0; k < e.length; ++k)
+            h[k] = littlewoodSign (e, k) > 0 ? s : -s;
         return h;
     }
 } // namespace detail
@@ -244,6 +248,13 @@ inline std::size_t kernelLength (const KernelSpec& s)
 {
     const double n = std::round (s.smearMs * 1e-3 * s.sampleRate);
     return std::size_t (std::clamp (n, 16.0, double (s.maxTaps)));
+}
+
+/// Length of the kernel designKernel() actually returns (Littlewood snaps to a bank length).
+inline std::size_t designedLength (const KernelSpec& s)
+{
+    const std::size_t n = kernelLength (s);
+    return s.shape == Shape::Littlewood ? detail::littlewoodEntry (n, s.maxTaps).length : n;
 }
 
 /// Design a kernel (double precision internally, float output). Not real-time safe.

@@ -68,3 +68,21 @@ endif()
 sousa_add_dsp_harness (ignition_engine_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/ignition_engine_validation.cpp")
 add_test (NAME ignition_engine_validation COMMAND ignition_engine_validation)
 set_tests_properties (ignition_engine_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 300)
+
+# ---- T-007: PHANTOM TRANSIENT FFT, convolver, kernels, engine, contract (P1-P9; P10 = CPU benchmark) --------
+sousa_add_dsp_harness (phantom_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/phantom_validation.cpp")
+add_test (NAME phantom_validation
+          COMMAND phantom_validation P1 P2 P3 P4 P5 P6 P7 P8 P9)
+set_tests_properties (phantom_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME phantom_validation_cpu COMMAND phantom_validation P10)
+    set_tests_properties (phantom_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
+
+# ---- T-009: PHANTOM TRANSIENT async kernel worker, processor core, GUI telemetry consumer (Q1-Q9) -----------
+# Spawns the design worker thread; RUN_SERIAL keeps the audio-thread timing checks (Q2) off a loaded machine.
+find_package (Threads REQUIRED)
+sousa_add_dsp_harness (phantom_processor_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/phantom_processor_validation.cpp")
+target_link_libraries (phantom_processor_validation PRIVATE Threads::Threads)
+add_test (NAME phantom_processor_validation COMMAND phantom_processor_validation)
+set_tests_properties (phantom_processor_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 300 RUN_SERIAL TRUE)

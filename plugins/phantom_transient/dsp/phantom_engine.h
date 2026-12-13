@@ -1,7 +1,7 @@
 // Copyright (C) 2026 John Baylies (Sousaplug)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// PHANTOM TRANSIENT stereo engine prototype (T-007). Framework-free.
+// PHANTOM TRANSIENT stereo engine (T-007 prototype, T-009 production hand-off). Framework-free.
 //
 // Signal flow (per sample, zero latency):
 //     m = (L + R) / 2, s = (L - R) / 2
@@ -14,13 +14,15 @@
 //
 // Threads:
 //   * prepare()                    message thread (allocates), audio stopped.
-//   * postKernels()                any ONE non-audio thread (design worker). Lock-free single-slot mailbox;
-//                                  returns false if the previous kernel has not been picked up yet.
+//   * postKernels()                any ONE non-audio thread (design worker). Lock-free single-slot mailbox,
+//                                  "latest wins": a kernel that is posted but not yet picked up is replaced.
+//                                  Returns false only while the audio thread is copying the previous one out.
 //   * process(), setOutputGainDb(), setBypassed()   audio thread. Allocation-free, lock-free.
-//   * telemetry().tryPop()         GUI thread.
-// Kernel swaps: the audio thread picks up a posted kernel pair at the start of a process() call when no fade is
+//   * telemetry().tryPop()         GUI thread. MeteringSnapshot (optional) is max-merged per chunk.
+// Kernel swaps: the audio thread picks up a posted kernel pair at the start of a process() chunk when no fade is
 // running, loads it into the idle convolver slot (P small FFTs, allocation-free) and crossfades equal-gain over
-// params::kKernelFadeMs.
+// params::kKernelFadeMs. Each kernel carries a generation id chosen by the poster (or auto-numbered when 0);
+// telemetry frames report the generation fading in, so the GUI can fetch the matching KernelResponse.
 
 #pragma once
 
@@ -128,27 +130,34 @@ public:
     }
 
     /// Load kernels immediately (no fade). Message thread, audio stopped (e.g. end of prepareToPlay).
-    void setKernelsImmediately (const KernelPair& p) noexcept
+    /// Discards anything left in the mailbox.
+    void setKernelsImmediately (const KernelPair& p, std::uint32_t generation = 0) noexcept
     {
+        mbState.store (kEmpty, std::memory_order_release);
         convM.deactivate (1 - activeSlot);
         convS.deactivate (1 - activeSlot);
-        convM.loadKernel (activeSlot, p.mid.data(), p.mid.size());
-        convS.loadKernel (activeSlot, p.side.data(), p.side.size());
-        cur = Meta { ++generationCounter, float (double (p.mid.size()) / sr * 1e3), std::uint8_t (p.spec.shape), std::uint8_t (p.stereo) };
+        convM.loadKernel (activeSlot, p.mid.data(), std::min (p.mid.size(), maxTaps));
+        convS.loadKernel (activeSlot, p.side.data(), std::min (p.side.size(), maxTaps));
+        cur = makeMeta (p, nextGeneration (generation));
         fading = false;
     }
 
-    /// Post a kernel pair from the design thread. Returns false (and copies nothing) if the mailbox is busy.
-    bool postKernels (const KernelPair& p) noexcept
+    /// Post a kernel pair from the design thread (replacing one that has not been picked up yet). Returns
+    /// false (and copies nothing) only while the audio thread is reading the mailbox: retry shortly.
+    bool postKernels (const KernelPair& p, std::uint32_t generation = 0) noexcept
     {
         int expected = kEmpty;
         if (! mbState.compare_exchange_strong (expected, kWriting, std::memory_order_acquire))
-            return false;
+        {
+            expected = kReady; // supersede the stale pending kernel
+            if (! mbState.compare_exchange_strong (expected, kWriting, std::memory_order_acquire))
+                return false;
+        }
         mbNMid = std::min (p.mid.size(), maxTaps);
         mbNSide = std::min (p.side.size(), maxTaps);
         std::copy_n (p.mid.begin(), mbNMid, mbMid.begin());
         std::copy_n (p.side.begin(), mbNSide, mbSide.begin());
-        mbMeta = Meta { 0, float (double (p.mid.size()) / sr * 1e3), std::uint8_t (p.spec.shape), std::uint8_t (p.stereo) };
+        mbMeta = makeMeta (p, generation);
         mbState.store (kReady, std::memory_order_release);
         return true;
     }
@@ -156,9 +165,14 @@ public:
     bool kernelPending() const noexcept { return mbState.load (std::memory_order_acquire) != kEmpty; }
     bool isFading() const noexcept { return fading; }
     std::uint32_t kernelGeneration() const noexcept { return cur.generation; }
+    double sampleRate() const noexcept { return sr; }
+    std::size_t maxKernelTaps() const noexcept { return maxTaps; }
 
     void setOutputGainDb (float db) noexcept { gainTarget = std::pow (10.0f, params::legalise (params::outputDb, db) / 20.0f); }
     void setBypassed (bool b) noexcept { bypassTarget = b; }
+
+    /// Optional host-block meters (max-merged; the GUI exchanges them with 0 when it reads).
+    void setMeteringSnapshot (MeteringSnapshot* snapshot) noexcept { meters = snapshot; }
 
     TelemetryRing& telemetry() noexcept { return ring; }
 
@@ -183,19 +197,47 @@ private:
         std::uint8_t shape = 0, stereo = 0;
     };
 
+    Meta makeMeta (const KernelPair& p, std::uint32_t generation) const noexcept
+    {
+        return Meta { generation, float (double (std::min (p.mid.size(), maxTaps)) / sr * 1e3), std::uint8_t (p.spec.shape), std::uint8_t (p.stereo) };
+    }
+
+    /// Caller-chosen generation (kept monotonic for auto-numbering), or the next auto number when 0.
+    std::uint32_t nextGeneration (std::uint32_t requested) noexcept
+    {
+        if (requested == 0)
+            return ++generationCounter;
+        generationCounter = std::max (generationCounter, requested);
+        return requested;
+    }
+
+    static void atomicMax (std::atomic<float>& a, float v) noexcept
+    {
+        float prev = a.load (std::memory_order_relaxed);
+        while (v > prev && ! a.compare_exchange_weak (prev, v, std::memory_order_relaxed))
+        {
+        }
+    }
+
     void processChunk (float* L, float* R, std::size_t n) noexcept
     {
-        if (! fading && mbState.load (std::memory_order_acquire) == kReady)
+        if (! fading)
         {
-            const int idle = 1 - activeSlot;
-            convM.loadKernel (idle, mbMid.data(), mbNMid);
-            convS.loadKernel (idle, mbSide.data(), mbNSide);
-            cur = mbMeta;
-            cur.generation = ++generationCounter;
-            mbState.store (kEmpty, std::memory_order_release);
-            fading = true;
-            fadePos = 0;
+            int expected = kReady;
+            if (mbState.compare_exchange_strong (expected, kReading, std::memory_order_acquire))
+            {
+                const int idle = 1 - activeSlot;
+                convM.loadKernel (idle, mbMid.data(), mbNMid);
+                convS.loadKernel (idle, mbSide.data(), mbNSide);
+                cur = mbMeta;
+                cur.generation = nextGeneration (mbMeta.generation);
+                mbState.store (kEmpty, std::memory_order_release);
+                fading = true;
+                fadePos = 0;
+            }
         }
+
+        float inPkL = 0.0f, inPkR = 0.0f, outPkL = 0.0f, outPkR = 0.0f;
 
         for (std::size_t i = 0; i < n; ++i)
         {
@@ -230,18 +272,35 @@ private:
                 }
             }
             const float dryL = L[i], dryR = R[i];
-            float wl = mw + sw, wr = mw - sw;
+            float wl = mw + sw, wr = mw - sw; // wet, pre output gain
 
-            // bypass crossfade (linear, kKernelFadeMs)
+            gain = gainTarget + gainSmoothCoeff * (gain - gainTarget);
+            float ol = gain * wl, orr = gain * wr;
+
+            // bypass crossfade (linear, kKernelFadeMs) between the processed path (incl. output gain) and the
+            // untouched input; a settled bypass outputs the input bit-exactly.
             const float bt = bypassTarget ? 1.0f : 0.0f;
             if (bypassMix != bt)
                 bypassMix = bt > bypassMix ? std::min (bt, bypassMix + bypassStep) : std::max (bt, bypassMix - bypassStep);
-            wl += bypassMix * (dryL - wl);
-            wr += bypassMix * (dryR - wr);
+            if (bypassMix >= 1.0f)
+            {
+                ol = wl = dryL;
+                orr = wr = dryR;
+            }
+            else if (bypassMix > 0.0f)
+            {
+                ol += bypassMix * (dryL - ol);
+                orr += bypassMix * (dryR - orr);
+                wl += bypassMix * (dryL - wl); // pre-gain view for the telemetry trace / peak reduction
+                wr += bypassMix * (dryR - wr);
+            }
+            L[i] = ol;
+            R[i] = orr;
 
-            gain = gainTarget + gainSmoothCoeff * (gain - gainTarget);
-            L[i] = gain * wl;
-            R[i] = gain * wr;
+            inPkL = std::max (inPkL, std::fabs (dryL));
+            inPkR = std::max (inPkR, std::fabs (dryR));
+            outPkL = std::max (outPkL, std::fabs (L[i]));
+            outPkR = std::max (outPkR, std::fabs (R[i]));
 
             // telemetry (mid channel trace, stereo peaks)
             frame.inputPeak = std::max (frame.inputPeak, std::max (std::fabs (dryL), std::fabs (dryR)));
@@ -265,6 +324,17 @@ private:
             }
             if (++framePos == kFrameSamples)
                 emitFrame();
+        }
+
+        if (meters != nullptr)
+        {
+            atomicMax (meters->inputPeakL, inPkL);
+            atomicMax (meters->inputPeakR, inPkR);
+            atomicMax (meters->outputPeakL, outPkL);
+            atomicMax (meters->outputPeakR, outPkR);
+            // "active modes": kernel slots audible (2 while crossfading kernels, 0 when fully bypassed)
+            const std::uint32_t active = (! bypassTarget || bypassMix < 1.0f) ? (fading ? 2u : 1u) : 0u;
+            meters->activeVoiceOrModeCount.store (active, std::memory_order_relaxed);
         }
     }
 
@@ -306,7 +376,7 @@ private:
         framePos = 0;
     }
 
-    static constexpr int kEmpty = 0, kWriting = 1, kReady = 2;
+    static constexpr int kEmpty = 0, kWriting = 1, kReady = 2, kReading = 3;
     static constexpr std::size_t kPeakHist = 32;
 
     double sr = 48000.0;
@@ -327,6 +397,7 @@ private:
     bool bypassTarget = false;
     float bypassMix = 0.0f;
 
+    MeteringSnapshot* meters = nullptr;
     TelemetryRing ring;
     PhantomTelemetryFrame frame {};
     std::uint32_t sequence = 0;
