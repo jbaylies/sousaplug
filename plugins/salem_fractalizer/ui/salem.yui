@@ -1,0 +1,333 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+component SkewDial : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property low: number = 0;
+    property high: number = 100;
+    property reset: number = 0;
+    property pitch: boolean = false;
+    property midi: number = round (69 + 12 * log (max (40, dial.value) / 440) / log (2));
+    property note: string = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][int (midi % 12)] + format ("%d", floor (midi / 12) - 1);
+    property midpoint: number = 50;
+    property exponent: number = log (0.5) / log ((midpoint - low) / (high - low));
+
+    Caption { bounds: [0, 0, root.width, 24]; text: root.caption; }
+    Slider {
+        id: dial; bounds: [(root.width - 72) / 2, 24, 72, 72];
+        title: root.caption; sliderType: rotaryVerticalDrag;
+        drawing: Precision; productTint: palette.salemFractalizer;
+        minimum: root.low; maximum: root.high; defaultValue: root.reset; skew: root.exponent;
+        resetPosition: pow ((root.reset - root.low) / (root.high - root.low), root.exponent);
+        dragSensitivity: 72.0 / 160; fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+                           else if (e.key == "up" || e.key == "right" || e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.low + (root.high - root.low) * pow (clamp (
+                                    pow ((dial.value - root.low) / (root.high - root.low), root.exponent) +
+                                    (e.key == "up" || e.key == "right" ? 0.01 : -0.01), 0, 1), 1 / root.exponent));
+                           }
+    }
+    Label {
+        id: readout; bounds: [(root.width - 84) / 2, 100, 84, 32];
+        drawing: ValueBox; title: root.caption; text: root.pitch ? format ("%.0f Hz ", dial.value) + root.note :
+              (dial.value >= 1000 ? format ("%.2f s", dial.value / 1000) : format ("%.0f ms", dial.value)); sizePt: 14;
+        wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+    }
+}
+
+drawing Orbit {
+    property re: number[];
+    property im: number[];
+    property exact: boolean = false;
+    property economy: boolean = false;
+    property angle: number = 0;
+    property contraction: number = 0;
+    let ink: exact ? palette.salemFractalizer : palette.release;
+    let c: point (124, 105);
+    let r: 88;
+    let small: defaultFont.withHeight (12);
+    let ready: len (re) == 4 && len (im) == 4;
+    rect { bounds: bounds; fill: palette.plot; }
+    circle { center: c; radius: 104; visible: ! economy;
+             fillGradient: radialGradient (ink.withAlpha (0.16), c, ink.withAlpha (0), 104); }
+    repeat i in 0 .. 7 {
+        let x: 36 + i * 44;
+        line { from: [x, 6]; to: [x, 204]; stroke: palette.grid; strokeOpacity: 0.55; }
+    }
+    repeat j in 0 .. 5 {
+        let y: 17 + j * 44;
+        line { from: [6, y]; to: [310, y]; stroke: palette.grid; strokeOpacity: 0.55; }
+    }
+    line { from: [6, 105]; to: [310, 105]; stroke: palette.boundary; }
+    line { from: [124, 6]; to: [124, 204]; stroke: palette.boundary; }
+    circle { center: c; radius: r; stroke: ink; strokeWidth: 1.5; }
+    repeat k in 0 .. 72 {
+        let a: k * 5deg;
+        line { from: polar (c, 91, a); to: polar (c, k % 6 == 0 ? 97 : 93, a); stroke: palette.boundary; }
+    }
+    // Split the conjugate chord into facets at the origin and reciprocal root.
+    repeat side in 0 .. (ready ? 2 : 0) {
+        let p: point (124 + r * re[side + 2], 105 - r * im[side + 2]);
+        repeat f in 0 .. 4 {
+            let x: 124 + r * [re[2], 0, re[1], re[0]][f];
+            vertex { at: [x, 105]; base: p; fill: ink; fillOpacity: side == 0 ? 0.12 : 0.06; }
+            line { from: p; to: [x, 105]; stroke: ink; strokeOpacity: f == 1 ? 0.4 : 0.82; }
+        }
+        line { from: p; to: [212, 105]; stroke: ink; strokeOpacity: 0.45; }
+        text { bounds: [p.x - 49, p.y - 7, 14, 18]; text: "e"; font: defaultFont.withHeight (16); fill: ink; }
+        text { bounds: [p.x - 37, p.y - 13, 22, 16]; text: side == 0 ? "+iθ" : "−iθ"; font: small; fill: ink; }
+    }
+    arc { center: c; radius: 26; from: -angle; to: 0; stroke: ink; strokeWidth: 2; }
+    circle { center: c; radius: 2.5; fill: palette.text; }
+    repeat n in 0 .. (ready ? 4 : 0) {
+        let p: point (124 + r * re[n], 105 - r * im[n]);
+        circle { center: p; radius: 23; visible: ! economy;
+                 fillGradient: radialGradient (ink.withAlpha (0.75), p, ink.withAlpha (0), 23); }
+        polygon { center: p; sides: 4; radius: n < 2 && re[0] < 1.1 ? 4 : 8; angle: 0deg; fill: palette.plot; stroke: ink; }
+        polygon { center: p; sides: 4; radius: n < 2 && re[0] < 1.1 ? 2 : 5; angle: 0deg; fill: ink; }
+        circle { center: p; radius: 1.8; fill: palette.text; }
+        text { bounds: [p.x - 16, p.y + (n == 0 && re[0] < 1.2 ? -29 : 11), 32, 18]; visible: n < 2;
+               text: n == 0 ? "β" : "1/β"; font: defaultFont.withHeight (14); fill: palette.text; }
+    }
+    text { bounds: [5, 6, 24, 18]; text: "Im"; font: small; fill: palette.textMuted; }
+    text { bounds: [5, 109, 24, 18]; text: "Re"; font: small; fill: palette.textMuted; }
+    text { bounds: [216, 12, 96, 18]; text: format ("θ  %.2f°", angle * 57.29578); font: small; fill: palette.textMuted; }
+    text { bounds: [216, 180, 96, 18]; text: format ("λ  %.5f", contraction); font: small; fill: palette.textMuted; }
+}
+
+drawing Lattice {
+    property bands: number[];
+    property hz: number[];
+    property voices: number[];
+    property levels: number[];
+    property economy: boolean = false;
+    let ink: palette.salemFractalizer;
+    let small: defaultFont.withHeight (12);
+    let scaleX: 420 / log (16000.0 / 30);
+    rect { bounds: bounds; fill: palette.plot; }
+    repeat j in 0 .. 4 {
+        let y: 12 + j * 26;
+        line { from: [32, y]; to: [452, y]; stroke: palette.grid; }
+        text { bounds: [0, y - 8, 30, 16]; text: format ("%d", -32 * j); font: small; fill: palette.textMuted; }
+    }
+    repeat k in 0 .. 7 {
+        let x: 32 + scaleX * log ([30, 100, 300, 1000, 3000, 8000, 16000][k] / 30.0);
+        line { from: [x, 12]; to: [x, 90]; stroke: palette.grid; }
+        text { bounds: [x - 16, 92, 32, 16]; text: ["30", "100", "300", "1k", "3k", "8k", "16k"][k]; font: small; fill: palette.textMuted; }
+    }
+    repeat i in 0 .. (len (bands) == 48 && len (hz) == 48 ? 48 : 0) {
+        let x: 32 + scaleX * log (max (30, hz[i]) / 30.0);
+        let h: 78 * bands[i];
+        rect { bounds: [x - 3.5, 90 - h, 7, h]; visible: h > 0;
+               fillGradient: linearGradient (palette.release.withAlpha (0.86), point (0, 90 - max (1, h)), palette.release.withAlpha (0.09), point (0, 90)); }
+        rect { bounds: [x - 3.5, 90 - h, 7, 1.5]; fill: palette.release; visible: h > 0; }
+    }
+    repeat v in 0 .. (len (voices) == 5 && len (levels) == 5 ? 5 : 0) {
+        let x: 32 + scaleX * log (max (30, voices[v]) / 30.0);
+        let alpha: voices[v] >= 30 ? levels[v] : 0;
+        line { from: [x, 10]; to: [x, 90]; stroke: ink; strokeOpacity: economy ? 0 : alpha * 0.24; strokeWidth: 8; }
+        line { from: [x, 10]; to: [x, 90]; stroke: ink; strokeOpacity: alpha; strokeWidth: 2; }
+        polygon { center: [x, 10]; sides: 4; radius: 4; fill: ink; fillOpacity: alpha; }
+    }
+}
+
+drawing Diagnostics {
+    property curve: number[];
+    property bins: number[];
+    property tape: number[];
+    property density: number = 0;
+    let ink: palette.salemFractalizer;
+    let small: defaultFont.withHeight (12);
+    repeat j in 0 .. 2 {
+        let x: j * 240;
+        rect { bounds: [x, 0, 228, 60]; fill: palette.plot; }
+        line { from: [x + 114, 2]; to: [x + 114, 58]; stroke: palette.grid; }
+        line { from: [x + 6, 30]; to: [x + 222, 30]; stroke: palette.grid; }
+    }
+    line { from: [6, 56]; to: [222, 4]; stroke: palette.boundary; }
+    repeat i in 0 .. (len (curve) == 33 ? 33 : 0) {
+        vertex { at: [6 + i * 6.75, 30 - 26 * curve[i]]; stroke: ink; strokeWidth: 2; }
+    }
+    repeat b in 0 .. (len (bins) == 32 ? 32 : 0) {
+        let h: bins[b] * 52;
+        rect { bounds: [247 + b * 6.75, 56 - h, 5, h]; fill: palette.release; }
+    }
+    text { bounds: [0, 69, 62, 22]; text: "1-BIT"; font: small; fill: palette.text; }
+    rect { bounds: [62, 69, 324, 22]; fill: palette.plot; }
+    repeat t in 0 .. (len (tape) == 64 ? 64 : 0) {
+        rect { bounds: [65 + t * 5, tape[t] > 0 ? 72 : 81, 3, 7]; fill: tape[t] > 0 ? ink : palette.boundary; }
+    }
+    text { bounds: [388, 65, 80, 20]; text: format ("+1  %.1f%%", density * 100); font: small; fill: ink; }
+    rect { bounds: [396, 86, 64, 3]; fill: palette.grid; }
+    rect { bounds: [396, 86, density * 64, 3]; fill: ink; }
+}
+
+drawing Detents {
+    property betas: number[];
+    property classes: number[];
+    property radii: number[];
+    property history: number[];
+    property effective: number = 1.05;
+    property strength: number = 0;
+    property held: boolean = false;
+    property lowDegree: boolean = false;
+    property still: boolean = false;
+    property economy: boolean = false;
+    let ink: palette.salemFractalizer;
+    let dx: 800 / 0.95;
+    let cursor: point (22 + dx * (effective - 1.05), 10);
+    rect { bounds: [10, 0, 824, 24]; fill: palette.plot; }
+    line { from: [22, 16]; to: [822, 16]; stroke: palette.boundary; }
+    repeat j in 0 .. 96 {
+        let x: 22 + j * 800.0 / 95;
+        line { from: [x, j % 5 == 0 ? 10 : 13]; to: [x, 16]; stroke: palette.boundary; }
+        text { bounds: [x - 22, 24, 44, 16]; text: format ("%.2f", 1.05 + j * 0.01);
+               font: defaultFont.withHeight (12); fill: palette.textMuted; visible: j % 10 == 5 || j == 0; }
+    }
+    repeat i in 0 .. (len (betas) == 15 && len (classes) == 15 && len (radii) == 15 ? 15 : 0) {
+        let x: 22 + dx * (betas[i] - 1.05);
+        let w: dx * radii[i];
+        let kind: classes[i];
+        let tint: kind == 3 ? ink : (kind == 2 ? #ffedbf : (kind == 0 ? palette.text : (kind == 1 ? palette.textMuted : palette.boundary)));
+        line { from: [x - w, 21]; to: [x + w, 21]; stroke: tint; strokeOpacity: 0.65; }
+        repeat s in 0 .. 2 {
+            let edge: x + (2 * s - 1) * w;
+            line { from: [edge, 18]; to: [edge, 21]; stroke: tint; strokeOpacity: 0.65; }
+        }
+        line { from: [x, kind == 3 ? 2 : 5]; to: [x, 17]; stroke: tint; strokeWidth: kind == 3 ? 3 : 2; }
+        polygon { center: [x, 6]; sides: 4; radius: 4; fill: tint; visible: kind == 3; }
+    }
+    repeat h in 0 .. (still || economy ? 0 : len (history)) {
+        circle { center: [22 + dx * (clamp (history[h], 1.05, 2) - 1.05), 10]; radius: 2; fill: ink; fillOpacity: h / 128.0; }
+    }
+    circle { center: cursor; radius: 22; visible: ! economy;
+             fillGradient: radialGradient (ink.withAlpha (strength * (lowDegree ? 1 : 0.6)), cursor, ink.withAlpha (0), 22); }
+    polygon { center: cursor; sides: 4; radius: 8; fill: held ? ink : palette.plot; stroke: ink; strokeWidth: 2; }
+    circle { center: cursor; radius: 2; fill: held ? palette.plot : ink; }
+}
+
+drawing WetTrace {
+    property samples: number[];
+    repeat i in 0 .. len (samples) {
+        vertex { at: [2 + 4 * i, 28 - samples[i] * 26]; base: [2 + 4 * i, 28];
+                 stroke: palette.release; strokeWidth: 1.5; fill: palette.release; fillOpacity: 0.16; }
+    }
+}
+
+component Measurements : Component {
+    property still: boolean = false;
+    Caption { bounds: [0, 0, 468, 24]; text: format ("%.1f kHz    ·    %.0f× oversampling    ·    %.0f samples latency", telemetry.sampleRate / 1000, telemetry.oversampling, telemetry.latencySamples); }
+    Caption { bounds: [0, 25, 468, 24]; text: format ("Beta %.5f    ·    Detent %.0f%%    ·    Offset %+.5f", telemetry.betaKnob, telemetry.detent * 100, telemetry.landmarkOffset); }
+    Caption { bounds: [0, 50, 468, 24]; text: format ("Nearest %.6f    ·    Capture %.1f%%    ·    Residual %.6f", telemetry.landmarkBeta, telemetry.lock * 100, telemetry.salemResidual); ink: palette.salemFractalizer; }
+    Caption { bounds: [0, 75, 468, 24]; text: format ("Crush %.1f%%    ·    Fold %.1f%%    ·    Crystal %.1f%%", telemetry.crush * 100, telemetry.fold * 100, telemetry.crystal * 100); }
+    Caption { bounds: [0, 100, 468, 24]; text: format ("Root %.1f Hz    ·    Ring %.0f ms    ·    Spread %.1f%%", telemetry.rootHz, telemetry.ringMs, telemetry.spread * 100); }
+    Caption { bounds: [0, 125, 468, 24]; text: format ("Mix %.0f%%    ·    Dust RMS %.4f    ·    Wet RMS %.4f", telemetry.mix * 100, telemetry.dustRms, telemetry.wetRms); }
+    Caption { bounds: [0, 150, 468, 24]; text: format ("Input RMS %.4f    ·    Output RMS %.4f", telemetry.inputRms, telemetry.outputRms); }
+    Caption { bounds: [0, 175, 468, 24]; text: format ("Frame %.0f    ·    cos θ %.5f", telemetry.sequence, telemetry.cosTheta); ink: palette.textMuted; }
+    Caption { bounds: [0, 204, 204, 30]; text: "Wet history    −72 to 0 dBFS"; ink: palette.release; visible: ! root.still; }
+    Component { bounds: [204, 204, 260, 30]; drawing: WetTrace; samples: telemetry.wetHistory; visible: ! root.still; }
+}
+
+component SalemEditor : Component {
+    drawing: Chassis;
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = params.bypass >= 0.5 || (live && telemetry.bypassed >= 0.5);
+    property exact: boolean = telemetry.salemResidual < 0.000001;
+    // Only Salem I and II have integral coefficients in this range. Both have |b| = 1.
+    property a: string = exact ? (telemetry.quarticA < 1.5 ? "" : "2") : format ("%.4f", telemetry.quarticA);
+    property b: string = (telemetry.quarticB < 0 ? " − " : " + ") + (exact ? "" : format ("%.4f", abs (telemetry.quarticB)));
+    SuiteHeader {
+        id: header; bounds: [0, 0, 960, 56]; product: "SALEM FRACTALIZER"; serial: "06"; tint: palette.salemFractalizer;
+        leftMode: "Spectrum"; rightMode: "Detail"; bypass <=> params.bypass;
+    }
+    Component {
+        bounds: [12, 68, 340, 280]; class: panel;
+        Caption { bounds: [12, 4, 194, 26]; justification: centerLeft; text: "GALOIS CONSTELLATION"; }
+        Caption { bounds: [208, 4, 122, 26]; sizePt: typeCaption; ink: root.exact ? palette.salemFractalizer : palette.release;
+                  text: ! root.live ? "—" : (root.exact ? "INTEGER" : format ("Residual %.4f", telemetry.salemResidual)); }
+        Component { bounds: [12, 32, 316, 210]; drawing: Orbit; visible: root.live; opacity: root.off ? 0.45 : 1;
+                    re: telemetry.rootRe; im: telemetry.rootIm; angle: telemetry.theta; contraction: telemetry.lambda;
+                    exact: root.exact; economy: header.reducedGpu; }
+        Caption { bounds: [12, 32, 316, 210]; visible: ! root.live; text: "Waiting for audio"; ink: palette.textMuted; }
+        Caption { bounds: [4, 244, 332, 32]; sizePt: root.exact ? 18 : 14; ink: root.exact ? palette.salemFractalizer : palette.text;
+                  text: root.live ? "x⁴ − " + root.a + "x³" + root.b + "x² − " + root.a + "x + 1" : "—"; }
+    }
+    Component {
+        bounds: [364, 68, 492, 280]; class: panel;
+        Caption { bounds: [12, 4, 166, 26]; justification: centerLeft; text: header.mode == 0 ? "WET SPECTRUM   /   Hz" : "SIGNAL DETAILS"; ink: palette.release; }
+        Caption { bounds: [178, 4, 156, 26]; text: root.live ? format ("Choir   ·   %.0f voices", telemetry.activeVoiceOrModeCount) : "—"; ink: palette.salemFractalizer; }
+        Caption { bounds: [334, 4, 146, 26]; text: ! root.live ? "—" : (telemetry.wetRms > 0 ? format ("%.1f dBFS", telemetry.wetDb) : "−∞ dBFS"); }
+        Component {
+            bounds: [12, 32, 468, 240]; visible: root.live && header.mode == 0; opacity: root.off ? 0.45 : 1;
+            Component { bounds: [0, 0, 468, 110]; drawing: Lattice; bands: telemetry.spectrum; hz: telemetry.spectrumHz;
+                        voices: telemetry.voiceHz; levels: telemetry.voiceLevel; economy: header.reducedGpu; }
+            Caption { bounds: [0, 111, 228, 26]; text: format ("FOLD    ±1.5    /    A %.3f", telemetry.foldDepth); sizePt: typeCaption; ink: palette.salemFractalizer; }
+            Caption { bounds: [240, 111, 228, 26]; text: "ν₁/β    FINITE-TIME    /    ±1"; sizePt: typeCaption; ink: palette.release; }
+            Component { bounds: [0, 138, 468, 96]; drawing: Diagnostics; curve: telemetry.foldCurve; bins: telemetry.histogram;
+                        tape: telemetry.bits; density: telemetry.bitDensity; }
+        }
+        Measurements { still: header.reducedMotion; bounds: [12, 32, 468, 240]; visible: root.live && header.mode == 1; }
+        Caption { bounds: [12, 32, 468, 240]; visible: ! root.live; text: "Waiting for audio"; ink: palette.textMuted; }
+    }
+    Component {
+        bounds: [12, 356, 844, 74]; class: panel;
+        Caption { bounds: [12, 2, 152, 26]; text: root.live ? format ("β   %.7f", telemetry.beta) : "β   —"; sizePt: 18; ink: palette.salemFractalizer; }
+        Caption { bounds: [164, 2, 220, 26]; text: root.live ? (telemetry.captured >= 0.5 ? "Captured   ·   " : "Nearest   ·   ") + telemetry.landmarkNames[int (telemetry.landmarkIndex)] : "—"; }
+        Caption { bounds: [384, 2, 174, 26]; text: root.live ? ["Rational", "Quadratic", "Pisot", "Salem-4", "Salem-10"][int (telemetry.landmarkClass)] : "—"; ink: palette.textMuted; }
+        Caption { bounds: [558, 2, 144, 26]; text: "◆   Family 153"; ink: palette.salemFractalizer; }
+        Caption { bounds: [702, 2, 136, 26]; text: ! root.live ? "—" : (telemetry.dustRms > 0 ? format ("Dust %.1f dB", telemetry.dustDb) : "Dust −∞ dB"); sizePt: typeCaption; }
+        Component { bounds: [0, 30, 844, 42]; drawing: Detents; visible: root.live; opacity: root.off ? 0.45 : 1;
+                    betas: telemetry.landmarkBetas; classes: telemetry.landmarkClasses; radii: telemetry.captureRadii; history: telemetry.betaHistory;
+                    effective: telemetry.beta; strength: telemetry.lock; held: telemetry.captured >= 0.5; lowDegree: telemetry.landmarkClass <= 2;
+                    still: header.reducedMotion; economy: header.reducedGpu; }
+    }
+    Component {
+        bounds: [868, 68, 80, 362]; class: panel;
+        Caption { bounds: [0, 3, 80, 20]; text: "IN"; sizePt: typeCaption; }
+        Component { bounds: [0, 22, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+        Caption { bounds: [0, 182, 80, 20]; text: "OUT"; sizePt: typeCaption; }
+        Component { bounds: [0, 201, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+    }
+    Component {
+        bounds: [12, 438, 936, 150]; class: panel;
+        DialCell { bounds: [0, 2, 108, 146]; caption: "Beta"; tint: palette.salemFractalizer; diameter: 84; dialTop: 24; valueTop: 106; valueWidth: 96;
+                   low: 1.05; high: 2; display: "%.4f"; reset: 1.7220838; amount <=> params.beta; }
+        DialCell { bounds: [108, 8, 92, 132]; caption: "Detent"; tint: palette.salemFractalizer; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 50; amount <=> params.detent; }
+        DialCell { bounds: [200, 8, 92, 132]; caption: "Crush"; tint: palette.salemFractalizer; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 70; amount <=> params.crush; }
+        DialCell { bounds: [292, 8, 92, 132]; caption: "Fold"; tint: palette.salemFractalizer; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 40; amount <=> params.fold; }
+        DialCell { bounds: [384, 8, 92, 132]; caption: "Crystal"; tint: palette.salemFractalizer; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 50; amount <=> params.crystal; }
+        SkewDial { bounds: [476, 8, 92, 132]; caption: "Root";
+                   low: 40; high: 1000; midpoint: 200; pitch: true; reset: 220; amount <=> params.root_hz; }
+        SkewDial { bounds: [568, 8, 92, 132]; caption: "Ring";
+                   low: 50; high: 4000; midpoint: 600; reset: 800; amount <=> params.ring_ms; }
+        DialCell { bounds: [660, 8, 92, 132]; caption: "Spread"; tint: palette.salemFractalizer; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 50; amount <=> params.spread; }
+        DialCell { bounds: [752, 8, 92, 132]; caption: "Mix"; tint: palette.salemFractalizer; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 100; amount <=> params.mix; }
+        DialCell { bounds: [844, 8, 92, 132]; caption: "Output"; tint: palette.salemFractalizer; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   low: -24; high: 12; bipolar: true; display: "%+.1f dB"; reset: 0; amount <=> params.output_db; }
+    }
+}
+
+SalemEditor {}
