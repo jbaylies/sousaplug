@@ -86,3 +86,13 @@ sousa_add_dsp_harness (phantom_processor_validation "${CMAKE_CURRENT_LIST_DIR}/d
 target_link_libraries (phantom_processor_validation PRIVATE Threads::Threads)
 add_test (NAME phantom_processor_validation COMMAND phantom_processor_validation)
 set_tests_properties (phantom_processor_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 300 RUN_SERIAL TRUE)
+
+# ---- T-011: DIMENSIONAL SHATTER mesh passivity, localization, engine, contract, telemetry (S1-S10; S11 = CPU) ----
+sousa_add_dsp_harness (shatter_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/shatter_validation.cpp")
+add_test (NAME shatter_validation
+          COMMAND shatter_validation S1 S2 S3 S4 S5 S6 S7 S8 S9 S10)
+set_tests_properties (shatter_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 600)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME shatter_validation_cpu COMMAND shatter_validation S11)
+    set_tests_properties (shatter_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
