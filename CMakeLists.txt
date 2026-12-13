@@ -27,6 +27,7 @@ option (SOUSA_COPY_AFTER_BUILD "Copy built plugins to local system plugin folder
 
 # Plugin enable toggles (vertical slice first, remaining 8 added as implemented)
 option (SOUSA_PLUGIN_IGNITION "Build IGNITION plugin" ON)
+option (SOUSA_PLUGIN_PHANTOM_TRANSIENT "Build PHANTOM TRANSIENT plugin" ON)
 
 # Pinned YUP submodule (never build YUP's own tests/examples from Sousaplug)
 set (YUP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -41,6 +42,9 @@ add_subdirectory (libs/sousa_ui)
 # Plugin targets
 if (SOUSA_PLUGIN_IGNITION)
     add_subdirectory (plugins/ignition)
+endif()
+if (SOUSA_PLUGIN_PHANTOM_TRANSIENT)
+    add_subdirectory (plugins/phantom_transient)
 endif()
 
 # Unit tests
