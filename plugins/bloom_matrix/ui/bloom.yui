@@ -1,0 +1,239 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+component SkewDial : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property low: number = 0;
+    property high: number = 100;
+    property reset: number = 0;
+    property display: string = "%.0f ms";
+    property midpoint: number = 50;
+    property exponent: number = log (0.5) / log ((midpoint - low) / (high - low));
+
+    Caption { bounds: [0, 0, root.width, 24]; text: root.caption; }
+    Slider {
+        id: dial; bounds: [(root.width - 72) / 2, 24, 72, 72];
+        title: root.caption; sliderType: rotaryVerticalDrag;
+        drawing: Precision; productTint: palette.bloomMatrix;
+        minimum: root.low; maximum: root.high; defaultValue: root.reset; skew: root.exponent;
+        resetPosition: pow ((root.reset - root.low) / (root.high - root.low), root.exponent);
+        dragSensitivity: 72.0 / 160; fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+                           else if (e.key == "up" || e.key == "right" || e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.low + (root.high - root.low) * pow (clamp (
+                                    pow ((dial.value - root.low) / (root.high - root.low), root.exponent) +
+                                    (e.key == "up" || e.key == "right" ? 0.01 : -0.01), 0, 1), 1 / root.exponent));
+                           }
+    }
+    Label {
+        id: readout; bounds: [(root.width - 92) / 2, 100, 92, 32];
+        drawing: ValueBox; title: root.caption; text: dial.value >= 1000 ? format ("%.2f kHz", dial.value / 1000) : format (root.display, dial.value);
+        wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+    }
+}
+
+drawing Envelope {
+    property curve: number[];
+    property times: number[];
+    property history: number[];
+    property crest: number = 0;
+    property still: boolean = false;
+    property economy: boolean = false;
+    let ink: palette.bloomMatrix;
+    let small: defaultFont.withHeight (12);
+    let n: len (curve) == 48 && len (times) == 48 ? 48 : 0;
+    let marker: point (44 + crest * 0.39, 20);
+    rect { bounds: bounds; fill: palette.plot; }
+    // Linear amplitude makes the crest legible on longer decays. Tick labels are relative dB.
+    repeat j in 0 .. 5 {
+        let db: [0, -3, -6, -12, -48][j];
+        let y: 188 - 168 * pow (10, db / 20.0);
+        line { from: [44, y]; to: [512, y]; stroke: palette.grid; }
+        text { bounds: [2, y - 8, 36, 16]; text: format ("%d", db); font: small; fill: palette.textMuted; }
+    }
+    repeat k in 0 .. 7 {
+        let x: 44 + k * 78;
+        line { from: [x, 20]; to: [x, 188]; stroke: palette.grid; }
+        text { bounds: [x - 24, 192, 48, 18]; text: format ("%d", k * 200); font: small; fill: palette.textMuted; }
+    }
+    // History has its own -72..0 dBFS range and clock, newest at right.
+    repeat h in 0 .. (still ? 0 : len (history)) {
+        let x: 45 + h * 7.3125;
+        let height: history[h] * 112;
+        rect { bounds: [x, 188 - height, 5, height]; fill: palette.release; fillOpacity: 0.42; }
+        rect { bounds: [x, 188 - height, 5, 2]; fill: palette.release; visible: height > 0; }
+    }
+    repeat i in 0 .. n {
+        let x: 44 + times[i] * 0.39;
+        let y: 188 - 168 * pow (10, (curve[i] - 1) * 2.4);
+        vertex { at: [x, y]; stroke: ink; strokeOpacity: economy ? 0 : 0.12; strokeWidth: 8; }
+        vertex { at: [x, y]; base: [x, 188]; stroke: ink; strokeWidth: 2.5;
+                 fillGradient: linearGradient (ink.withAlpha (economy ? 0.12 : 0.34), point (0, 20), ink.withAlpha (economy ? 0.12 : 0.015), point (0, 188)); }
+    }
+    line { from: marker; to: [marker.x, 188]; stroke: palette.threshold; dash: [4, 4]; }
+    circle { center: marker; radius: 18; visible: ! economy;
+             fillGradient: radialGradient (palette.threshold.withAlpha (0.68), marker, palette.threshold.withAlpha (0), 18); }
+    circle { center: marker; radius: 5; stroke: palette.plot; strokeWidth: 2; fill: palette.threshold; }
+}
+
+drawing Tank {
+    property core: number[];
+    property neighbours: number[];
+    property swell: number[];
+    property inhale: number = 0;
+    property still: boolean = false;
+    property economy: boolean = false;
+    let c: bounds.center;
+    let ink: palette.bloomMatrix;
+    let pulse: still ? 0 : inhale;
+    let count: len (core) == 32 && len (neighbours) == 128 ? 32 : 0;
+    rect { bounds: bounds; fill: palette.plot; }
+    circle { center: c; radius: 119; visible: ! economy;
+             fillGradient: radialGradient (ink.withAlpha (0.1 + pulse * 0.14), c, ink.withAlpha (0), 119); }
+    repeat ring in 0 .. 2 {
+        let r: ring == 0 ? 101 + pulse * 4 : 86 + pulse * 3;
+        let tint: ring == 0 ? palette.release : ink;
+        circle { center: c; radius: r; stroke: tint; strokeOpacity: 0.22 + pulse * 0.45; }
+        repeat j in 0 .. (len (swell) == 16 ? 8 : 0) {
+            let a: j * 45deg + ring * 22.5deg;
+            let p: polar (c, r, a);
+            let level: swell[ring * 8 + j];
+            line { from: p; to: polar (c, 71, a); stroke: tint; strokeOpacity: level * 0.6; }
+            circle { center: p; radius: 11; visible: ! economy;
+                     fillGradient: radialGradient (tint.withAlpha (level * 0.72), p, tint.withAlpha (0), 11); }
+            polygon { center: p; sides: 4; radius: still ? 5 : 4 + level * 3; angle: a;
+                      fill: palette.plot; stroke: tint; strokeOpacity: 0.45 + level * 0.55; }
+            polygon { center: p; sides: 4; radius: still ? 4 : 3 + level * 3; angle: a; fill: tint; fillOpacity: level; }
+        }
+    }
+    // Each undirected edge occurs twice. Read the +1 and +4 entries once per vertex.
+    repeat i in 0 .. count {
+        let p: polar (c, 71, i * 11.25deg);
+        let level: core[i];
+        repeat k in 0 .. 2 {
+            let other: neighbours[4 * i + k * 2];
+            line { from: p; to: polar (c, 71, other * 11.25deg); stroke: ink;
+                   strokeOpacity: 0.18 + level * 0.92; strokeWidth: k == 0 ? 1.5 : 1; }
+        }
+        circle { center: p; radius: 9; visible: ! economy;
+                 fillGradient: radialGradient (ink.withAlpha (level * 0.62), p, ink.withAlpha (0), 9); }
+        circle { center: p; radius: still ? 3.5 : 2 + level * 2.5; fill: ink; fillOpacity: 0.22 + 0.78 * level; }
+        circle { center: p; radius: 2; fill: palette.text; fillOpacity: level; }
+    }
+    circle { center: c; radius: 44; stroke: palette.grid; strokeWidth: 3; }
+    arc { center: c; radius: 44; from: -90deg; to: -90deg + 360deg * inhale; stroke: palette.release;
+          strokeWidth: 3; cap: round; visible: inhale > 0 && ! still; }
+    text { bounds: [c.x - 48, c.y - 26, 96, 34]; text: format ("%.0f%%", inhale * 100);
+           font: defaultFont.withHeight (28); fill: palette.text; }
+    text { bounds: [c.x - 44, c.y + 7, 88, 18]; text: "INHALE"; font: defaultFont.withHeight (12); fill: palette.release; }
+}
+
+component Details : Component {
+    Caption { bounds: [4, 8, 528, 24]; ink: palette.bloomMatrix;
+              text: format ("%.1f kHz    ·    Frame %.0f    ·    %.0f active lines", telemetry.sampleRate / 1000, telemetry.sequence, telemetry.activeVoiceOrModeCount); }
+    Caption { bounds: [4, 42, 528, 24]; text: format ("Bloom %.1f%%    ·    Swell RT60 %.3f s    ·    Decay %.2f s", telemetry.bloom * 100, telemetry.swellRtS, telemetry.decayS); }
+    Caption { bounds: [4, 76, 528, 24]; text: format ("Pre-delay %.1f ms    ·    Low cut %.0f Hz    ·    Damping %.1f%%", telemetry.predelayMs, telemetry.lowCutHz, telemetry.damping * 100); }
+    Caption { bounds: [4, 110, 528, 24]; text: format ("Width %.1f%%    ·    Mix %.1f%%    ·    Loop gain %.4f", telemetry.width * 100, telemetry.mix * 100, telemetry.loopGain); }
+    Caption { bounds: [4, 144, 528, 24]; text: "Input RMS " + (telemetry.inputRms > 0 ? format ("%.1f dBFS", 20 * log10 (telemetry.inputRms)) : "−∞ dBFS") +
+              "    ·    Output RMS " + (telemetry.outputRms > 0 ? format ("%.1f dBFS", 20 * log10 (telemetry.outputRms)) : "−∞ dBFS"); }
+    Caption { bounds: [4, 178, 528, 24]; ink: palette.release; text: "S0   →   S1   →   Ramanujan core     /     8 + 8 + 32 lines"; }
+}
+
+component Metric : Component {
+    property caption: string = "";
+    property reading: string = "";
+    Caption { bounds: [0, 3, root.width, 18]; sizePt: typeCaption; ink: palette.textMuted; text: root.caption; }
+    Caption { bounds: [0, 21, root.width, 24]; sizePt: typeValue; text: telemetry.live ? root.reading : "—"; }
+}
+
+component BloomEditor : Component {
+    drawing: Chassis;
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = params.bypass >= 0.5 || (live && telemetry.bypassed >= 0.5);
+    property limited: boolean = telemetry.swellCrestMs < telemetry.swellMs - 2;
+    SuiteHeader {
+        id: header; bounds: [0, 0, 960, 56]; product: "BLOOM MATRIX"; serial: "05"; tint: palette.bloomMatrix;
+        leftMode: "Envelope"; rightMode: "Detail"; bypass <=> params.bypass;
+    }
+    Component {
+        bounds: [12, 68, 560, 304]; class: panel;
+        Caption { bounds: [16, 6, 178, 26]; justification: centerLeft; text: header.mode == 0 ? "BLOOM ENVELOPE" : "SIGNAL DETAILS"; }
+        Caption { bounds: [194, 6, 114, 26]; ink: palette.threshold; text: root.live ? format ("Crest %.0f ms", telemetry.crestMs) : "—"; }
+        Caption { bounds: [308, 6, 132, 26]; ink: palette.bloomMatrix; text: root.live ? format ("Depth %+.1f dB", telemetry.swellDepthDb) : "—"; }
+        Caption { bounds: [440, 6, 108, 26]; ink: root.off ? palette.warning : palette.textMuted;
+                  text: root.off ? "Bypassed" : (! root.live ? "No data" : (telemetry.bloom > 0 ? "Swell" : "Hall")); }
+        Component { bounds: [12, 38, 536, 214]; drawing: Envelope; visible: root.live && header.mode == 0; opacity: root.off ? 0.45 : 1;
+                    times: telemetry.curveMs; curve: telemetry.bloomCurve; history: telemetry.wetHistory; crest: telemetry.crestMs;
+                    still: header.reducedMotion; economy: header.reducedGpu; }
+        Details { bounds: [12, 38, 536, 214]; visible: root.live && header.mode == 1; }
+        Caption { bounds: [12, 38, 536, 214]; visible: ! root.live; text: "Waiting for audio"; ink: palette.textMuted; }
+        Caption { bounds: [12, 254, 238, 20]; ink: palette.bloomMatrix; sizePt: typeCaption; text: "Prediction   /   relative dB   ·   ms"; visible: header.mode == 0; }
+        Caption { bounds: [250, 254, 298, 20]; ink: palette.release; sizePt: typeCaption;
+                  text: (header.reducedMotion || header.mode == 1 ? "Wet RMS" : "Wet history   /   last 1.07 s") +
+                        (! root.live ? "   —" : (telemetry.wetRms > 0 ? format ("    %.1f dBFS", telemetry.wetDb) : "    −∞ dBFS")); }
+        Caption { bounds: [12, 275, 536, 22]; ink: root.limited ? palette.threshold : palette.text;
+                  text: ! root.live ? "—" : format ("Swell crest   %.0f ms", telemetry.swellCrestMs) + (root.limited ? "    ·    limited by Decay" : ""); }
+    }
+    Component {
+        bounds: [584, 68, 272, 304]; class: panel;
+        Caption { bounds: [8, 6, 256, 26]; text: "RAMANUJAN   /   C32(1,4)"; }
+        Component { bounds: [12, 38, 248, 232]; drawing: Tank; visible: root.live; opacity: root.off ? 0.45 : 1;
+                    core: telemetry.coreEnergy; neighbours: telemetry.coreNeighbours; swell: telemetry.swellEnergy; inhale: telemetry.swellShare;
+                    still: header.reducedMotion; economy: header.reducedGpu; }
+        Caption { bounds: [8, 274, 256, 22]; sizePt: typeCaption; ink: palette.textMuted;
+                  text: root.live ? format ("S0  +  S1     /     %.0f of 48 lines active", telemetry.activeVoiceOrModeCount) : "—"; }
+    }
+    Component {
+        bounds: [12, 380, 844, 50]; class: panel;
+        Metric { bounds: [0, 0, 128, 50]; caption: "w(A)"; reading: format ("%.3f", telemetry.numericalRadius); }
+        Metric { bounds: [128, 0, 128, 50]; caption: "‖A‖"; reading: format ("%.3f", telemetry.matrixNorm); }
+        Metric { bounds: [256, 0, 200, 50]; caption: "NON-NORMAL GAIN"; reading: format ("%+.1f dB", telemetry.transientGainDb); }
+        Metric { bounds: [456, 0, 188, 50]; caption: "LOOP MARGIN"; reading: format ("%.2f%%", (1 - telemetry.loopGain) * 100); }
+        Metric { bounds: [644, 0, 200, 50]; caption: "GUARANTEE"; reading: format ("≤ %+.1f dB", telemetry.guaranteeDb); }
+    }
+    Component {
+        bounds: [868, 68, 80, 362]; class: panel;
+        Caption { bounds: [0, 3, 80, 20]; text: "IN"; sizePt: typeCaption; }
+        Component { bounds: [0, 22, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+        Caption { bounds: [0, 182, 80, 20]; text: "OUT"; sizePt: typeCaption; }
+        Component { bounds: [0, 201, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+    }
+    Component {
+        bounds: [12, 438, 936, 150]; class: panel;
+        DialCell { bounds: [0, 8, 104, 132]; caption: "Bloom"; tint: palette.bloomMatrix; dialTop: 24; valueTop: 100; valueWidth: 92;
+                   reset: 70; amount <=> params.bloom; }
+        SkewDial { bounds: [104, 8, 104, 132]; caption: "Swell"; low: 80; high: 400; midpoint: 200; reset: 200; amount <=> params.swell_ms; }
+        SkewDial { bounds: [208, 8, 104, 132]; caption: "Decay"; low: 0.3; high: 20; midpoint: 3; reset: 4;
+                           display: params.decay_s >= 10 ? "%.1f s" : "%.2f s"; amount <=> params.decay_s; }
+        DialCell { bounds: [312, 8, 104, 132]; caption: "Damping"; tint: palette.bloomMatrix; dialTop: 24; valueTop: 100; valueWidth: 92;
+                   reset: 35; amount <=> params.damping; }
+        SkewDial { bounds: [416, 8, 104, 132]; caption: "Pre-Delay"; low: 0; high: 250; midpoint: 60; reset: 0; amount <=> params.predelay_ms; }
+        SkewDial { bounds: [520, 8, 104, 132]; caption: "Low Cut"; low: 20; high: 1000; midpoint: 150; reset: 80;
+                           display: "%.0f Hz"; amount <=> params.low_cut_hz; }
+        DialCell { bounds: [624, 8, 104, 132]; caption: "Width"; tint: palette.bloomMatrix; dialTop: 24; valueTop: 100; valueWidth: 92;
+                   high: 150; reset: 100; amount <=> params.width; }
+        DialCell { bounds: [728, 8, 104, 132]; caption: "Mix"; tint: palette.bloomMatrix; dialTop: 24; valueTop: 100; valueWidth: 92;
+                   reset: 30; amount <=> params.mix; }
+        DialCell { bounds: [832, 8, 104, 132]; caption: "Output"; tint: palette.bloomMatrix; dialTop: 24; valueTop: 100; valueWidth: 92;
+                   low: -24; high: 12; bipolar: true; reset: 0; display: "%+.1f dB"; amount <=> params.output_db; }
+    }
+}
+
+BloomEditor {}
