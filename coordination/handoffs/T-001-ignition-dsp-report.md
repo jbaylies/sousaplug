@@ -1,22 +1,24 @@
 # T-001 Handoff — IGNITION (Family 143) DSP Feasibility Report
 
-- **Author:** Claude Opus (DSP Lead) · **Branch:** `dsp/T-001-ignition-validation` · **Date:** 2026-12-12
+- **Author:** Claude Opus (DSP Lead) · **Branch:** `dsp/T-001-ignition-validation` · **Date:** 2026-12-12 (measured results added 2026-12-13, T-002)
 - **Deliverables:**
   - `plugins/ignition/dsp/quintic_lienard.h`: header-only C++20 core (ZDF trapezoid, safeguarded Newton, warp compensation, quench, uniqueness clamp)
-  - `plugins/ignition/dsp/ignition_telemetry.h`: proposed telemetry frame (trivially copyable, 520 B)
-  - `tests/dsp/ignition_validation.cpp`: standalone self-checking harness (T1–T9)
+  - `plugins/ignition/dsp/ignition_telemetry.h`: telemetry frame (trivially copyable, 520 B, **locked by ADR-006**)
+  - `tests/dsp/ignition_validation.cpp`: standalone self-checking harness (T1–T9, plus T3b from T-002)
 
-> **Evidence status — please read first.** This session's permission settings blocked running *any*
-> binary (`clang++`, `c++`, `python3`, even `uname`), and the session was non-interactive, so nobody
-> could approve them. So **everything marked _Proven_ below is a closed-form derivation**
-> (fully written out, independent of the brief). Anything marked **PENDING-RUN** is a quantitative
-> prediction that the harness checks but that has **not been executed yet**. No numbers in this report
-> came from a test run. To execute (≈ 10–30 s):
+> **Evidence status (updated in T-002).** The original session could not run any binary, so every
+> quantitative claim here was a **PENDING-RUN** prediction.
+> - **Run history:** the harness was first run on an Apple M4 by Antigravity Neon (`-O2 -Wall -Wextra`, 0 warnings): 111 / 126 checks.
+> - **What failed:** the 15 failures were real solver defects (T3/T4) plus the T3 radius assertion above fs/7.
+> - **Fixes:** all were diagnosed and fixed in T-002 (`coordination/handoffs/T-002-ignition-simd-report.md` §1).
+> - **Current state:** the harness passes **277 / 277** on M4.
+>
+> Every former PENDING-RUN item below now shows the **measured** result, marked *Measured (M4)*. Where a
+> measurement contradicted my prediction, that is said explicitly. Run it with:
 >
 > ```sh
-> clang++ -std=c++20 -O2 -I. tests/dsp/ignition_validation.cpp -o /tmp/ignition_validation && /tmp/ignition_validation
+> clang++ -std=c++20 -O2 -Wall -Wextra -I. tests/dsp/ignition_validation.cpp -o /tmp/ignition_validation && /tmp/ignition_validation
 > ```
-> The harness also hasn't been compiled. I reviewed it carefully, but expect possible trivial compile fixes on first build.
 
 ---
 
@@ -26,16 +28,16 @@
 |---|---|---|
 | Averaged displacement `Q(s,0) = −πs²(s²−1)(s²−4)`, slopes `6π`, `−48π` | ✅ **Correct** (re-derived) | §1.1 |
 | α₁ = r₁²r₂², α₃ = 4/3(r₁²+r₂²), α₅ = 8/5 places cycles at r₁, r₂ | ✅ **Correct to first order**; error is **O(ε²)** (proven, stronger than the brief needed) | §1.1–1.2 |
-| "Exact" r₁ / r₂ | ⚠️ Only as ε→0. Finite-ε drift is O(ε²); size PENDING-RUN (T2) | §1.2 |
+| "Exact" r₁ / r₂ | ⚠️ Only as ε→0, but **measured drift is tiny**: O(μ²) confirmed (error ratio 8.98 vs 9), 3×10⁻⁶ at μ = 0.1, 2.4×10⁻⁴ at μ = 1 (T2) | §1.2 |
 | "Fat, tube-saturated", "guitar-amp harmonically rich" singing orbit | ❌ **False in the regime where r₁/r₂ are accurate.** The latched tone is a near-pure sine: THD ≈ **0.60 ε** (brief units), i.e. 0.6 % at ε = 0.01 | §1.3 |
 | Ghost notes get "lush, clean resonant filtering" independently of threshold | ❌ **Coupled.** Sub-threshold Q = 1/(ε r₁² r₂²). Threshold, ring time, and latch speed are not independent | §1.4 |
 | `g_in·u(t)` input | ❌ **Pitch-dependent threshold** (∝ f₀, ~40 dB spread 50 Hz→5 kHz). Fix: scale input by ω₀ | §1.5 |
 | Quench = "collapse r₁ → r₂ saddle-node, drone evaporates instantly" | ❌ **Does not quench.** r₁ = r₂ leaves a semi-stable cycle that *keeps singing*; r₁ > r₂ just swaps labels. Correct mechanism: add linear damping κ > Δ. Release is **not** instant near the saddle-node (bottleneck ∝ 1/√(κ−Δ)) | §1.6 |
 | "No 3rd/4th parasitic cycle can ever appear under parameter modulation" | ⚠️ Overstated. The theorem covers the **autonomous continuous** system only, not forced, modulated, or discretised systems. For small ε, plain averaging already gives exactly ≤ 2 cycles | §1.7 |
 | ZDF trapezoid, 1-D Newton, 0.0 ms latency | ✅ **Sound, with a uniqueness condition the brief omits**: with the brief's coefficients the implicit equation has **3 roots** for ε > 0.235 near f₀ = fs/4. The normalised design below is provably unique | §2.2 |
-| "Converges in 2–3 iterations, ~25 FLOPs/sample" | ⚠️ Iterations plausible (PENDING-RUN T3). FLOPs **undercounted ~3×** (≈ 70–80 + 3 divides) | §2.3, §4 |
-| `< 0.3 %` CPU for 24 modes | ⚠️ **Only with a SIMD voice-interleaved bank.** Naive scalar per-voice loops are latency-bound, est. **5–10 %** (PENDING-RUN T9) | §4 |
-| Oversampling not mentioned | ✅ **Core needs none** for μ ≤ ~0.1 (harmonics ≤ −50 dBc). Aliasing risk moves to the proposed post-waveshaper | §2.6 |
+| "Converges in 2–3 iterations, ~25 FLOPs/sample" | ⚠️ **Measured** mean 1.0–3.0, max 4, after the T-002 solver fix (the T-001 solver hit 16 at low f0 because of a bracket defect). FLOPs **undercounted ~3×** (≈ 70–80 + 3 divides) | §2.3, §4 |
+| `< 0.3 %` CPU for 24 modes | ❌ **Not met as stated, but within budget.** **Measured**: scalar 2.4 % (24 mono voices). The T-002 SIMD bank is **0.47 %** of one M4 core | §4 |
+| Oversampling not mentioned | ✅ **Core needs none** for μ ≤ ~0.1. **Measured**: worst 1× alias −49.3 dBc at μ = 0.05 (−33.4 dBc at μ = 0.3). Aliasing risk moves to the post-core Color stage | §2.6 |
 
 **Bottom line:** IGNITION is mathematically sound and very feasible, and it's a good first vertical slice.
 The brief's *sonic* promises need two engineering additions that are not in Family 143: an ω₀-scaled input
@@ -74,9 +76,16 @@ That reflection preserves max|x|, mean radius and period. Each cycle branch is u
 implicit function theorem, since Q_s ≠ 0), so the amplitude Aᵢ(μ) is **even** in μ, which gives
 **Aᵢ = rᵢ + O(μ²)**, and similarly the pitch shift is O(μ²). Harness T2 checks that the error ratio
 e(0.1)/e(0.033) ≈ 9.
-**PENDING-RUN (T2):** the actual drift table vs μ ∈ [0.001, 3], and where (if anywhere) the inner cycle
-disappears. My expectation: < 0.5 % for μ ≤ 0.1 and noticeable drift by μ ≈ 0.3–1. I recommend capping the
-user range at **μ ≤ 0.2**.
+
+**Measured (M4, T2):**
+- The error ratio is **8.98**.
+- Outer-cycle error: 2×10⁻⁷ at μ = 0.03, 3×10⁻⁶ at μ = 0.1, 2.7×10⁻⁵ at μ = 0.3, 2.4×10⁻⁴ at μ = 1.
+- The inner cycle still exists at μ = 3 (0.5015).
+- The period shift is 0.08 % at μ = 0.3 and 0.9 % at μ = 1.
+
+**My prediction was too pessimistic.** I expected "noticeable drift by μ ≈ 0.3–1"; placement is far
+more accurate than that. The **μ ≤ 0.2 cap (ADR-006) still stands**, but the reasons are THD, aliasing
+(−33 dBc at μ = 0.3, T5), pitch shift and solver margin, not cycle placement.
 
 ### 1.3 Harmonic content of the latched tone — *Proven (first order)*
 x'' + x = −d/dτ f(x). Forcing the sin 3τ / sin 5τ components of f(s sin τ) through 1/(n²−1) gives
@@ -90,6 +99,13 @@ longer where you set them. (Curiosity: at ρ = 1/√2 the 3rd harmonic cancels a
 **Engineering fix:** keep the core in the accurate, near-sinusoidal regime and add a post-core **Color**
 waveshaper (asymmetric tanh/poly, ADAA or 2× OS). The core still governs *when* a voice sings and the
 Color stage governs *how it sounds*. Harness T2/T5 verify the H₃/H₅ predictions to ±2 dB.
+
+**Measured (M4):**
+- THD is 0.601 % at ε = 0.01 (brief units), exactly as predicted.
+- The first-order THD formula holds within 0.3 % up to μ = 0.3.
+- H₃ is −55.9 dBc (predicted μ/32 = −56.1) and H₅ is −60.2 dBc (predicted −59.6) at μ = 0.05.
+
+**The Color stage was approved** (ADR-006) and is implemented in T-002 (`sousa_dsp/adaa_shaper.h`).
 
 ### 1.4 Threshold / ring / latch-speed coupling — *Proven*
 Linearising at the origin: x'' + a₁x' + x = 0 ⇒ **sub-threshold Q = 1/a₁ = 1/(μ(ρ²+κ))**.
@@ -109,6 +125,7 @@ threshold is then pitch-independent and has a closed form (first-order averaging
 
 ρ = ½ gives Φ = 0.04434. This lets the plugin expose **Ignite Threshold in dBFS** directly:
 g = μΦ(ρ,0)/U_th. Harness T7 checks that a sine at 0.85·U_th never latches and one at 1.15·U_th does.
+**Measured (M4, T7):** confirmed for ρ = 0.3, 0.5 and 0.7 (0.85·U_th never latched, 1.15·U_th always latched).
 Transient (click) ignition depends on the transient's spectral energy near f₀ and is
 intentionally not given a closed form.
 
@@ -125,6 +142,14 @@ So "evaporates instantly" is false near the bifurcation. **Proposed Quench curve
 (the drone becomes fragile). 50–100 % adds κ up to κ_kill = 0.55/μ (≈ −60 dB in ~4 cycles). κ only adds
 positive slope to f′, so it can never break solver uniqueness. Harness T8 tabulates measured vs predicted
 release.
+
+**Measured (M4):**
+- **T8:** κ − Δ = 0.01Δ gives 428.3 cycles (predicted 426.7); 0.1Δ gives 133.7 (predicted 134.9). The
+  bottleneck formula is an asymptote for small κ − Δ: at κ − Δ = Δ the measurement is 35.7 vs 42.7 predicted,
+  and far past the saddle the release is much faster than the formula.
+- **T-002 T11, through the bank:** κ_kill reaches −60 dB in **3.95 cycles** (predicted ~4).
+- **Below the saddle**, the singing cycle moves inward to √(m + √(Δ−κ)) exactly as predicted (0.9414 / 0.8556
+  measured vs 0.9406 / 0.8548). T-002 made the telemetry "Latched" state track this radius.
 
 ### 1.7 Scope of the Family 143 theorem
 "At most two limit cycles" holds for the **autonomous, continuous** system with deg F ≤ 5, for every ε.
@@ -166,8 +191,21 @@ R′ = 1+k² + k f′(x), and min f′ = a₁ − 9a₃²/(20a₅) = **μ[κ −
 - Non-finite input is sanitised to 0; a non-finite state resets; |x|,|y| < 1e-15 snaps to exact 0
   (the "−∞ dB silence" claim, and no denormals).
 - Expected 1–3 iterations at audio-rate step sizes (quadratic convergence from an O(k²) predictor).
-  **PENDING-RUN (T3/T4):** mean and max iterations across 44.1/48/96 kHz × 20 Hz–16 kHz, plus 960k random
-  stress trials (states ±8, spikes ±1000, μ up to 1, float and double), with zero non-finite outputs.
+
+**Measured (M4).** The first run exposed **two solver defects in this section's design**. Both are fixed
+in T-002 (§1 of that report).
+- **Defect 1 — tight a-priori bracket.** The bracket `xn ± |R|/margin` is exactly tight where f′ is minimal
+  (also an inflection of f). The open bracket test rejected the exact Newton step there, so the solver ran
+  13–16 iterations, all bisection, at 20 / 100 / 440 Hz.
+- **Defect 2 — far-field stress states.** These converged only linearly (4/5 per step); 30 456 (double)
+  and 25 952 (float) of 480 000 trials hit the cap. The bisection safeguard never triggered because the
+  bracket was ±10⁶.
+- **Now:**
+  - T3 mean 1.0–3.0 iterations, **max 4, 0 bisections**
+  - T4 **0 / 960 000 unconverged**, 0 non-finite, max 7 iterations
+  - NaN/Inf input is safe.
+- **The safety claim held throughout:** the original solver never diverged and never produced NaN. It was
+  only slow or inaccurate in those cases.
 
 ### 2.4 Discrete cycle placement — *Proven (first order): trapezoid preserves r₁, r₂ at every pitch*
 Per step, Δ|z|² = −k(x₀+x₁)(f₀+f₁). For a sampled orbit x = s sin(φ+nθ) and any monomial xᵐ,
@@ -177,17 +215,31 @@ averaged polynomial is the continuous one times k(1+cos θ) = sin θ, versus θ 
 - The input-drive term scales by the same factor, so U_th is also unchanged.
 - **Warp compensation:** multiply μ and g by θ/sin θ (prototype default `compensateWarp = true`).
   Without it, high voices ring and bloom ~2.4× slower than designed.
-- Caveat: exact for f₀ < fs/7 (≥ 7 samples per cycle, degree-6 products). Above that, sample-grid aliasing
-  of the damping product gives an O(μ) phase-dependent term. Expect small radius ripple and weak locking to
-  rational f₀/fs. **PENDING-RUN (T3)** measures radius error vs the continuous reference and the pitch error
-  in cents.
+- Caveat (corrected in T-002): the "< fs/7" bound was too conservative, and the effect is not "small".
+  - **Where it applies.** The damping product contains only *even* harmonics up to 6θ, so aliasing onto DC
+    occurs only where 2jθ ≡ 0 (mod 2π) with j ≤ 3. That means **exactly f₀/fs ∈ {1/6, 1/4, 1/3}**.
+  - **Elsewhere the result is exact at first order.**
+  - **Measured (M4):**
+    - Off-resonance outer radius within 5.5×10⁻⁴ of continuous; pitch within 0.21 c at all of 44.1/48/96 kHz × 20 Hz–16 kHz.
+    - At the three points the orbit **phase-locks** to the sample grid: **+0.59 dB** level at fs/6 and fs/3, **−0.66 dB** at fs/4.
+    - Inside the lock, pitch is pulled exactly to the rational. The locking tongue is 3–10 c wide at μ = 0.05 and 10–30 c at μ = 0.2.
+  - Policy, full tables and the worst case: T-002 report §1.3.
 
 ### 2.5 Large transients: trapezoid is A-stable but not L-stable
 A huge spike drives |x| to where k·f′(x) ≫ 1, and then x₁ ≈ −x₀: **Nyquist-rate chatter** that decays only
 slowly (step ≈ 1/(4kμx³) per sample). This is inaudible as a tone but large in amplitude, and it can trip
 downstream limiters and meters. Mitigation (cheap, also musical): **soft-clip the input before the core**,
 e.g. 2·tanh(u/2) after drive, so the per-sample kick is bounded. If chatter still matters, use a TR-BDF2
-step only when |x| > 2r₂. **PENDING-RUN (T6)** compares spikes of 1…1000 with and without the clip.
+step only when |x| > 2r₂.
+
+**Measured (M4, T6):**
+- With the T-001 solver, a ×1000 spike chattered for **1336 samples** (peak 14.1). With the tanh clip:
+  **0 samples** (peak 1.13).
+- **Correction from T-002:** with the fixed solver, the *unclipped* ×1000 spike settles in **6 samples**
+  (peak 6.6). Most of the observed chatter was the old solver's far-field inaccuracy injecting energy,
+  not trapezoid non-L-stability.
+- The clip (ADR-006) is still worthwhile. The bank uses a C¹ rational 2·tanh(u/2), with 0 chatter samples
+  for spikes up to ×1000 (T-002 T12).
 
 ### 2.6 Aliasing & oversampling
 The x³/x⁵ products sit in the **damping path inside the resonator**, so generated harmonics are attenuated
@@ -196,8 +248,11 @@ f₀ > 8 kHz, at about −50…−60 dBc for μ = 0.05. A fold landing close to 
 **Recommendation: run the core at 1× (0 latency, no OS) for μ ≤ 0.1.** Offer 2× only if Bloom goes above ~0.1
 with f₀ > 5 kHz. The real aliasing source is the proposed Color waveshaper, which should use 1st-order ADAA
 (0 latency) or a 2× minimum-phase polyphase IIR (~1–3 samples of group delay).
-**PENDING-RUN (T5):** worst alias dBc at 1×/2×/4× (ideal decimation) for f₀ = 1–15 kHz, μ ∈ {0.05, 0.3}.
-The check asserts < −40 dBc at 1× for μ ≤ 0.05.
+
+**Measured (M4, T5):**
+- Worst 1× alias at μ = 0.05: **−49.3 dBc** (at 15 kHz; −50.3 at 7 kHz). The `< −40 dBc` check passes.
+- At μ = 0.3: −33.4 dBc, which supports the μ ≤ 0.2 cap.
+- The Color stage uses 1st-order ADAA (T-002 §4): 6–20 dB less aliasing than the naive shaper.
 
 ---
 
@@ -231,8 +286,10 @@ Notes:
 - Coefficients are recomputed per 16-sample sub-block from smoothed values. tan/sin cost is negligible
   at that rate.
 - Derived read-outs for the GUI (not parameters): sub-threshold Q = 1/(μρ²) and quench saddle-node position.
-- Stereo: Single mode runs an independent voice per channel. Chord mode runs the bank on L+R by default.
-  A stereo bank doubles CPU and should be decided by product (open question).
+- Stereo: Single mode runs an independent voice per channel. Chord mode runs a **mono-sum bank with stereo
+  panning across voices** (ADR-006; implemented in T-002 §2.3).
+- Gain compensation: implemented as 1/√(L+1) with L = Σ min(1, r²). This equals the latched count in steady
+  state and is continuous through Quench. See T-002 §2.4.
 
 ## 4. CPU
 
@@ -242,8 +299,15 @@ voices on the outside is latency-bound by the dependent divide/FMA chain. I esti
 on M-series, i.e. **~5–10 % of one core for 24 voices stereo at 48 kHz.** The `< 0.3 %` target needs a
 **structure-of-arrays bank** (voices on SIMD lanes, 4×NEON / 8×AVX2, fixed 2 Newton iterations with a
 masked residual check and rare scalar fallback, reciprocal-estimate + 1 NR refinement for the divide).
-My estimate for that is ~0.5–1 ns/voice-sample ≈ 0.1–0.3 %. **PENDING-RUN (T9)** measures the naive scalar
-reference only. The SIMD bank is a follow-up task (I'd budget **1 %** in the plan until it's measured).
+My estimate for that is ~0.5–1 ns/voice-sample ≈ 0.1–0.3 %. The SIMD bank is a follow-up task (I'd budget
+**1 %** in the plan until it's measured).
+
+**Measured (M4, `-O2`):**
+- **Scalar reference:** 17.4 ns/voice-sample (float) with the T-001 solver, and 20.9 ns with the more
+  robust T-002 solver. My scalar estimate of 25–50 ns was pessimistic.
+- **T-002 SIMD bank:** **4.0 ns/voice-sample = 0.47 % of one core** for 24 voices at 48 kHz (0.55 % with
+  Color). That beats the 1 % budget, but **my 0.5–1 ns SIMD estimate was optimistic by ~4×**. The per-sample
+  dependency chain (2 divides plus ~6 polynomial evaluations) is latency-bound; see T-002 report §3.
 
 ## 5. Telemetry proposal
 
@@ -269,16 +333,15 @@ I'll write it on request).
 
 ## 6. Recommendations & next steps
 
-1. **Run the harness** (one command above) and paste the output into this report. Any CHECK failure is a
-   finding, not a nuisance. I'll own fixes.
-2. **Lock** the §3 parameters and §5 telemetry once T2/T5/T9 confirm: (a) μ cap = 0.2, (b) no core
-   oversampling, (c) CPU budget.
-3. Follow-up DSP tasks: SIMD SoA voice bank + benchmark; Color waveshaper with ADAA; input soft-clip;
-   parameter-smoothing & sample-accurate automation tests; `*.models.json` fixture.
-4. Product/marketing copy: change "exact r₁/r₂ + roaring harmonics" to "provably bistable latch + Color
-   stage". Change "instant Quench" to "Quench (fast above 50 %)".
+1. ~~Run the harness~~ **Done:** M4 run, 111/126 → fixed in T-002 → 277/277.
+2. ~~Lock §3 / §5~~ **Done:** ADR-006 (μ ≤ 0.2, 1× core, 16 parameters, 520-byte frame, ring 64).
+3. Follow-up DSP tasks:
+   - **Done in T-002:** SIMD SoA bank and benchmark, ADAA Color, input soft clip, smoothing with host-block-invariance tests, `ignition.models.json`.
+   - **Open:** processor integration, the chord allocator, and sample-accurate automation splitting.
+4. Product/marketing copy (still recommended): change "exact r₁/r₂ + roaring harmonics" to "provably
+   bistable latch + Color stage". Change "instant Quench" to "Quench (fast above 50 %)".
 
-### Open questions for Antigravity Neon
-- Chord mode stereo: mono-sum bank (24 voices) or per-channel (48 voice-solves/sample)?
-- Is a post-core Color stage acceptable within the IGNITION concept (it's outside Family 143's math)?
-- I need permission to run `clang++` in `/tmp`, which this session lacked, to close the PENDING-RUN items.
+### Open questions for Antigravity Neon (resolved by ADR-006)
+- Chord mode stereo → **mono-sum 24-voice bank with stereo panning across voices** (implemented, T-002 §2.3).
+- Post-core Color stage → **approved** (implemented, T-002 §4).
+- `clang++` permission → granted for T-002; every PENDING-RUN item above is now measured.

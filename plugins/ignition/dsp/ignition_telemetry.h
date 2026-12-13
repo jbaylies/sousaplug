@@ -1,8 +1,9 @@
 // Copyright (C) 2026 John Baylies (Sousaplug)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// IGNITION DSP -> GUI telemetry payload (proposal, T-001).
-// Pushed through sousa::LockFreeTelemetryRing<IgnitionTelemetryFrame, 32> once per
+// IGNITION DSP -> GUI telemetry payload. Layout LOCKED by ADR-006 (520 bytes); T-002 only refined the
+// VoiceState comments. Produced by IgnitionVoiceBank (ignition_voice_bank.h).
+// Pushed through sousa::LockFreeTelemetryRing<IgnitionTelemetryFrame, 64> once per
 // kFrameSamples audio samples (host-block independent), i.e. ~188 frames/s at 48 kHz,
 // ~375 frames/s at 96 kHz. The GUI drains all pending frames each 60 fps paint.
 
@@ -22,11 +23,12 @@ inline constexpr std::uint32_t kFrameSamples = 256; // trace decimation = kFrame
 
 enum class VoiceState : std::uint8_t
 {
-    Silent = 0,     ///< radius below -120 dB re r2 (state snapped to zero)
+    Silent = 0,     ///< frame-max radius below -120 dB re r2 (state snapped to zero)
     Resonating = 1, ///< 0 < radius < r1: linear-ish resonance, will decay
-    Igniting = 2,   ///< r1 <= radius < 0.9 r2: crossed the separatrix, growing
-    Latched = 3,    ///< radius >= 0.9 r2: on the singing cycle
-    Quenching = 4,  ///< quench active beyond saddle-node and radius still > r1
+    Igniting = 2,   ///< r1 <= radius < 0.9 r_out: crossed the separatrix, growing
+    Latched = 3,    ///< radius >= 0.9 r_out: on the singing cycle. r_out = r2 at Quench 0 and shrinks to
+                    ///< sqrt((1 + rho^2)/2) r2 at the saddle node (T-002 report §2.4)
+    Quenching = 4,  ///< quench beyond the saddle node (no singing cycle exists) and radius still > r1
 };
 
 /// One telemetry frame. All radii/coordinates normalised so that r2 (singing orbit) == 1.

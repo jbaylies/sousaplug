@@ -1,17 +1,20 @@
 // Copyright (C) 2026 John Baylies (Sousaplug)
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// T-001 standalone validation harness for the IGNITION quintic Lienard core.
+// T-001 / T-002 standalone validation harness for the IGNITION quintic Lienard core (scalar reference).
+// The SIMD bank, Color stage and soft clip are covered by ignition_bank_validation.cpp.
 // No framework dependencies. Build & run from the repo root:
 //
-//   clang++ -std=c++20 -O2 -I. tests/dsp/ignition_validation.cpp -o /tmp/ignition_validation
+//   clang++ -std=c++20 -O2 -Wall -Wextra -I. tests/dsp/ignition_validation.cpp -o /tmp/ignition_validation
 //   /tmp/ignition_validation            # exits non-zero on any failed CHECK
+//   /tmp/ignition_validation T3 T3b     # run selected sections only
 //
 // Each section prints a table and checks a prediction made in
-// coordination/handoffs/T-001-ignition-dsp-report.md.
+// coordination/handoffs/T-001-ignition-dsp-report.md / T-002-ignition-simd-report.md.
 
 #include "plugins/ignition/dsp/ignition_telemetry.h"
 #include "plugins/ignition/dsp/quintic_lienard.h"
+#include "tests/dsp/dsp_test_util.h"
 
 #include <algorithm>
 #include <chrono>
@@ -24,27 +27,12 @@
 #include <vector>
 
 using namespace sousa::ignition;
+using sousa::test::db;
+using sousa::test::fft;
+using sousa::test::kPi;
 
 namespace
 {
-int gFailures = 0;
-int gChecks = 0;
-
-#define CHECK(cond, ...)                         \
-    do                                           \
-    {                                            \
-        ++gChecks;                               \
-        if (! (cond))                            \
-        {                                        \
-            ++gFailures;                         \
-            std::printf ("  ** FAIL: " __VA_ARGS__); \
-            std::printf ("\n");                  \
-        }                                        \
-    } while (0)
-
-constexpr double kPi = std::numbers::pi;
-
-double db (double v) { return 20.0 * std::log10 (std::max (v, 1e-300)); }
 
 // ---------------------------------------------------------------------------------------------
 // T1: first-order averaging integral
@@ -365,6 +353,15 @@ double discreteUnstable (double fs, double f0, double rho, double mu)
 // ---------------------------------------------------------------------------------------------
 // T3: discrete cycle placement across pitch & sample rate
 // ---------------------------------------------------------------------------------------------
+/// True if f0/fs is within `cents` of one of the three grid resonances 1/6, 1/4, 1/3 (see T3b).
+bool nearLockingRatio (double ratio, double cents)
+{
+    for (double q : { 3.0, 4.0, 6.0 })
+        if (std::abs (1200.0 * std::log2 (ratio * q)) < cents)
+            return true;
+    return false;
+}
+
 void testDiscretePlacement()
 {
     std::printf ("\n[T3] ZDF trapezoid: cycle radii vs f0 / fs  (rho = 0.5, mu = 0.05, warp-compensated)\n");
@@ -386,19 +383,108 @@ void testDiscretePlacement()
                 continue;
             const auto s = discreteStable (fs, f0, rho, mu, true);
             const auto snc = discreteStable (fs, f0, rho, mu, false);
-            const double u = (f0 >= 100) ? discreteUnstable (fs, f0, rho, mu) : std::nan ("");
-            std::printf ("  %-6.0f %-6.0f | %-10.6f %-+9.1e %-9.3f %-9.2f %-5d %-6ld | %-10.6f %-+9.1e | %-10.6f\n",
+            const double u = discreteUnstable (fs, f0, rho, mu);
+            const bool resonant = nearLockingRatio (f0 / fs, 50.0);
+            std::printf ("  %-6.0f %-6.0f | %-10.6f %-+9.1e %-9.3f %-9.2f %-5d %-6ld | %-10.6f %-+9.1e | %-10.6f%s\n",
                          fs, f0, s.meanRadius, s.meanRadius - outerRef.meanRadius, s.freqCentsErr, s.meanIters,
-                         s.maxIters, s.bisections, u, u - innerRef.meanRadius, snc.meanRadius);
-            if (f0 <= fs / 7.0)
+                         s.maxIters, s.bisections, u, u - innerRef.meanRadius, snc.meanRadius,
+                         resonant ? "  <- locked (f0/fs in {1/6,1/4,1/3}, see T3b)" : "");
+            if (! resonant)
             {
+                // Away from the three grid resonances, first-order averaging is exact at any f0 (T-002 §1.3).
                 CHECK (std::abs (s.meanRadius - outerRef.meanRadius) < 0.01, "outer radius drift fs=%g f0=%g", fs, f0);
-                if (std::isfinite (u))
-                    CHECK (std::abs (u - innerRef.meanRadius) < 0.02, "inner radius drift fs=%g f0=%g", fs, f0);
+                CHECK (std::abs (u - innerRef.meanRadius) < 0.02, "inner radius drift fs=%g f0=%g", fs, f0);
+                CHECK (std::abs (s.freqCentsErr) < 0.5, "pitch error %.3f c fs=%g f0=%g", s.freqCentsErr, fs, f0);
             }
-            CHECK (std::abs (s.meanRadius - 1.0) < 0.05, "outer radius badly off fs=%g f0=%g", fs, f0);
-            CHECK (s.maxIters <= 6, "Newton needed %d iterations fs=%g f0=%g", s.maxIters, fs, f0);
+            else
+            {
+                // Locked: level within the measured +-0.7 dB centre-of-tongue envelope, pitch exactly rational.
+                CHECK (std::abs (db (s.meanRadius)) < 0.7, "locked level off fs=%g f0=%g", fs, f0);
+            }
+            CHECK (s.maxIters <= 4, "Newton needed %d iterations fs=%g f0=%g", s.maxIters, fs, f0);
+            CHECK (s.bisections == 0, "%ld bisection fallbacks on a clean orbit fs=%g f0=%g", s.bisections, fs, f0);
         }
+}
+
+// ---------------------------------------------------------------------------------------------
+// T3b: phase locking to the sample grid at f0/fs in {1/6, 1/4, 1/3}
+// ---------------------------------------------------------------------------------------------
+// The per-step energy change k (x0+x1)(f(x0)+f(x1)) has only *even* harmonics of the orbit phase up to
+// 6 theta (f is odd, degree 5). Sampling aliases one of them onto DC iff 2 j theta = 0 mod 2pi for
+// some j <= 3, i.e. f0/fs in {1/6, 1/4, 1/3} below Nyquist/0.45. Only there does averaging break.
+struct LockResult
+{
+    double meanR = 0, ripple = 0, centsErr = 0;
+};
+
+LockResult measureLock (double fs, double f0, double rho, double mu)
+{
+    QuinticLienardCore<double> v;
+    v.prepare (fs);
+    v.setFrequency (f0);
+    v.setDesign (makeDesign (rho, mu));
+    v.setState (0.3, 0.9);
+    for (long n = 0; n < long (6 * fs); ++n)
+        v.process (0.0);
+    const long N = long (4 * fs);
+    double rs = 0, rmin = 1e9, rmax = 0, prevX = v.getX(), first = -1, last = -1;
+    long crossings = 0;
+    for (long n = 0; n < N; ++n)
+    {
+        const double xv = v.process (0.0);
+        const double rr = v.radius();
+        rs += rr;
+        rmin = std::min (rmin, rr);
+        rmax = std::max (rmax, rr);
+        if (prevX < 0 && xv >= 0)
+        {
+            const double tc = double (n - 1) + prevX / (prevX - xv);
+            if (first < 0)
+                first = tc;
+            else
+                ++crossings;
+            last = tc;
+        }
+        prevX = xv;
+    }
+    LockResult r;
+    r.meanR = rs / double (N);
+    r.ripple = rmax - rmin;
+    r.centsErr = 1200.0 * std::log2 (double (crossings) * fs / (last - first) / f0);
+    return r;
+}
+
+void testGridLocking()
+{
+    std::printf ("\n[T3b] Grid locking near rational f0/fs (fs 48k, rho 0.5). pitchErr = measured - requested\n");
+    std::printf ("  %-5s %-5s %-8s | %-9s %-8s %-8s %-10s\n", "mu", "f0/fs", "detune", "meanR", "dB", "ripple",
+                 "pitchErr c");
+    struct Ratio { int p, q; bool resonant; };
+    const Ratio ratios[] = { { 1, 3, true }, { 1, 4, true }, { 1, 6, true }, { 1, 5, false }, { 2, 7, false },
+                             { 3, 8, false }, { 2, 9, false } };
+    for (double mu : { 0.05, 0.2 })
+        for (const auto& ra : ratios)
+            for (double cents : { 0.0, 1.0, 3.0, 10.0, 30.0 })
+            {
+                const double f0 = 48000.0 * ra.p / ra.q * std::pow (2.0, cents / 1200.0);
+                const auto r = measureLock (48000.0, f0, 0.5, mu);
+                std::printf ("  %-5.2f %d/%-3d %+6.1fc | %-9.5f %-+8.2f %-8.4f %-+10.4f\n", mu, ra.p, ra.q, cents, r.meanR,
+                             db (r.meanR), r.ripple, r.centsErr);
+                if (! ra.resonant)
+                {
+                    CHECK (std::abs (r.meanR - 1.0) < 0.005, "non-resonant ratio %d/%d radius %.4f", ra.p, ra.q, r.meanR);
+                    CHECK (std::abs (r.centsErr) < (mu <= 0.05 ? 0.2 : 2.5), "non-resonant ratio %d/%d pitch %.3fc", ra.p,
+                           ra.q, r.centsErr);
+                }
+                else
+                {
+                    if (cents == 0.0)
+                        CHECK (std::abs (db (r.meanR)) < 0.7 && std::abs (r.centsErr) < 1e-3,
+                               "exact %d/%d should lock with |level| < 0.7 dB", ra.p, ra.q);
+                    // Worst case anywhere in/near the tongue (incl. the secondary locked branch at 1/4).
+                    CHECK (std::abs (db (r.meanR)) < 2.5, "locking level excursion %d/%d %+.1fc", ra.p, ra.q, cents);
+                }
+            }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -410,6 +496,7 @@ void stressSolver (const char* label)
     std::mt19937_64 rng (1234);
     std::uniform_real_distribution<double> U01 (0.0, 1.0);
     long trials = 0, nonFinite = 0, bisects = 0, unconverged = 0;
+    long hist[QuinticLienardCore<T>::kMaxIterations + 1] {};
     int maxIt = 0;
     const double mus[] = { 0.01, 0.05, 0.3, 1.0 };
     const double rhos[] = { 0.1, 0.5, 0.9 };
@@ -436,8 +523,9 @@ void stressSolver (const char* label)
                     if (! std::isfinite (double (out)) || ! std::isfinite (double (v.getY())))
                         ++nonFinite;
                     maxIt = std::max (maxIt, v.getLastIterations());
+                    ++hist[v.getLastIterations()];
                     bisects += v.getLastBisected() ? 1 : 0;
-                    unconverged += (v.getLastIterations() >= QuinticLienardCore<T>::kMaxIterations) ? 1 : 0;
+                    unconverged += v.getLastConverged() ? 0 : 1;
                 }
             }
     // NaN / Inf input
@@ -448,10 +536,15 @@ void stressSolver (const char* label)
     v.process (std::numeric_limits<T>::infinity());
     const bool nanSafe = std::isfinite (double (v.getX())) && std::isfinite (double (v.getY()));
 
-    std::printf ("  %-6s trials=%ld nonFinite=%ld maxIter=%d bisectionSteps=%ld unconverged=%ld nanInputSafe=%d\n",
+    std::printf ("  %-6s trials=%ld nonFinite=%ld maxIter=%d solvesWithBisection=%ld unconverged=%ld nanInputSafe=%d\n",
                  label, trials, nonFinite, maxIt, bisects, unconverged, int (nanSafe));
+    std::printf ("         iteration histogram:");
+    for (int i = 0; i <= maxIt; ++i)
+        std::printf (" %d:%ld", i, hist[i]);
+    std::printf ("\n");
     CHECK (nonFinite == 0 && nanSafe, "%s produced non-finite state", label);
     CHECK (unconverged == 0, "%s Newton failed to converge in %ld trials", label, unconverged);
+    CHECK (maxIt <= 10, "%s stress solve needed %d iterations", label, maxIt);
 }
 
 void testSolver()
@@ -501,36 +594,6 @@ void testSolver()
 // ---------------------------------------------------------------------------------------------
 // T5: aliasing of the self-oscillation
 // ---------------------------------------------------------------------------------------------
-void fft (std::vector<std::complex<double>>& a)
-{
-    const std::size_t n = a.size();
-    for (std::size_t i = 1, j = 0; i < n; ++i)
-    {
-        std::size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1)
-            j ^= bit;
-        j ^= bit;
-        if (i < j)
-            std::swap (a[i], a[j]);
-    }
-    for (std::size_t len = 2; len <= n; len <<= 1)
-    {
-        const auto w = std::polar (1.0, -2.0 * kPi / double (len));
-        for (std::size_t i = 0; i < n; i += len)
-        {
-            std::complex<double> wn (1.0);
-            for (std::size_t j = 0; j < len / 2; ++j)
-            {
-                const auto u = a[i + j];
-                const auto v = a[i + j + len / 2] * wn;
-                a[i + j] = u + v;
-                a[i + j + len / 2] = u - v;
-                wn *= w;
-            }
-        }
-    }
-}
-
 struct AliasResult
 {
     double worstAliasDbc = -300.0;
@@ -800,19 +863,20 @@ void testCpu()
 
 } // namespace
 
-int main()
+int main (int argc, char** argv)
 {
-    std::printf ("IGNITION / Family 143 validation harness (T-001)\n");
+    const sousa::test::SectionFilter want { argc, argv };
+    std::printf ("IGNITION / Family 143 validation harness (T-001 / T-002)\n");
     std::printf ("telemetry frame size: %zu bytes\n", sizeof (IgnitionTelemetryFrame));
-    testAveraging();
-    testContinuous();
-    testDiscretePlacement();
-    testSolver();
-    testAliasing();
-    testSpikes();
-    testIgnitionThreshold();
-    testQuench();
-    testCpu();
-    std::printf ("\n%d / %d checks passed\n", gChecks - gFailures, gChecks);
-    return gFailures == 0 ? 0 : 1;
+    if (want ("T1")) testAveraging();
+    if (want ("T2")) testContinuous();
+    if (want ("T3")) testDiscretePlacement();
+    if (want ("T3b")) testGridLocking();
+    if (want ("T4")) testSolver();
+    if (want ("T5")) testAliasing();
+    if (want ("T6")) testSpikes();
+    if (want ("T7")) testIgnitionThreshold();
+    if (want ("T8")) testQuench();
+    if (want ("T9")) testCpu();
+    return sousa::test::summarise();
 }

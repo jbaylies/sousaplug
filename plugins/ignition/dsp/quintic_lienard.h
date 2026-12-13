@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // IGNITION core: subcritical quintic Lienard resonator, ZDF trapezoidal discretisation.
-// Header-only, C++20, no allocation, no locks, no I/O. Prototype for T-001 (see
-// coordination/handoffs/T-001-ignition-dsp-report.md for derivations).
+// Header-only, C++20, no allocation, no locks, no I/O. Derivations:
+//   coordination/handoffs/T-001-ignition-dsp-report.md  (model, design, uniqueness)
+//   coordination/handoffs/T-002-ignition-simd-report.md (solver robustness, grid locking)
 //
 // Continuous model, in normalised time tau = w0 * t:
 //     dx/dtau = y - f(x) + g * u,      dy/dtau = -x
@@ -17,6 +18,10 @@
 //
 // Input is scaled by w0 (it enters in tau-time), so the steady-tone ignition threshold
 // is independent of pitch.
+//
+// Layout: the per-sample implicit solve lives in free functions (ImplicitCoeffs, computeImplicitCoeffs,
+// solveImplicit) so the scalar reference voice below and the SIMD bank (ignition_voice_bank.h) share
+// one implementation of the robust path.
 
 #pragma once
 
@@ -103,13 +108,319 @@ struct LienardDesign
     bool compensateWarp = true; ///< restore continuous per-radian rates near Nyquist
 };
 
+// =============================================================================================
+// Implicit trapezoidal step
+//
+//   R(x1) = A x1 + k f(x1) - b = 0,   b = (1 - k^2) x0 + 2 k y0 - k f(x0) + k g (u0 + u1)
+//   y1    = y0 - k (x0 + x1)
+//
+// R' >= margin > 0 everywhere (uniqueness clamp), so the root is unique and R is increasing.
+// =============================================================================================
+
+/// Per-voice coefficients of the implicit step (computed at control rate).
+template <std::floating_point T>
+struct ImplicitCoeffs
+{
+    T c1 {}, c3 {}, c5 {};        ///< effective f coefficients (mu * warp folded in)
+    T k {}, kk {}, A { T (1) };   ///< k = tan(theta / 2), A = 1 + k^2
+    T kg {};                      ///< k * g * warp
+    T margin { T (1) };           ///< min over x of R'(x)  (> 0)
+    T invMargin { T (1) };
+    T invPhiMin { T (1) };        ///< far-field bound terms, see rootMagnitudeBound()
+    T farXa { std::numeric_limits<T>::infinity() };
+    T farQuinticScale { std::numeric_limits<T>::infinity() };
+
+    T f (T v) const noexcept
+    {
+        const T v2 = v * v;
+        return v * (c1 + v2 * (c5 * v2 - c3));
+    }
+
+    T df (T v) const noexcept
+    {
+        const T v2 = v * v;
+        return c1 + v2 * (T (5) * c5 * v2 - T (3) * c3);
+    }
+
+    /// |root| <= min( |b| / phi_min,  max( sqrt(2 a3/a5), (2|b| / (k a5))^(1/5) ) )   (T-002 report §1.2)
+    /// where phi(x) = (R(x) + b) / x = A + k (a1 - a3 x^2 + a5 x^4) >= phi_min > 0, and for
+    /// x^2 >= 2 a3/a5, phi >= k a5 x^4 / 2. Inflated by 1e-3 so rounding can never exclude the root.
+    T rootMagnitudeBound (T absB) const noexcept
+    {
+        const T linear = absB * invPhiMin;
+        const T quintic = std::max (farXa, T (std::pow (double (absB * farQuinticScale), 0.2)));
+        return std::min (linear, quintic) * T (1.001) + std::numeric_limits<T>::min();
+    }
+
+    template <std::floating_point U>
+    ImplicitCoeffs<U> as() const noexcept
+    {
+        return { U (c1), U (c3), U (c5), U (k), U (kk), U (A), U (kg), U (margin), U (invMargin), U (invPhiMin),
+                 U (farXa), U (farQuinticScale) };
+    }
+};
+
+/// Diagnostics of computeImplicitCoeffs (for tests and the GUI read-outs).
+struct ImplicitDesignInfo
+{
+    double theta = 0.0;          ///< w0 T
+    double warpRateScale = 1.0;  ///< theta / sin(theta) when warp-compensated
+    bool muClamped = false;      ///< uniqueness clamp engaged
+    LienardCoeffs eff {};        ///< effective f coefficients
+};
+
+/// Design -> implicit-step coefficients at pitch f0 (Hz, must already be clamped to (0, 0.5 fs)).
+inline ImplicitDesignInfo computeImplicitCoeffs (const LienardDesign& design, double f0, double fs,
+                                                 ImplicitCoeffs<double>& out) noexcept
+{
+    ImplicitDesignInfo info;
+    info.theta = 2.0 * std::numbers::pi * f0 / fs;
+    const double kd = std::tan (0.5 * info.theta);
+    info.warpRateScale = design.compensateWarp ? info.theta / std::sin (info.theta) : 1.0;
+
+    double mu = design.mu * info.warpRateScale;
+    const double Ad = 1.0 + kd * kd;
+
+    // Uniqueness guard: require R'(x) >= 0.1 * (1 + k^2) for every x.
+    // minSlope is linear in mu, so the clamp is closed-form.
+    const double unitMin = designCoefficients (design.r1, design.r2, 1.0, design.kappa).minSlope();
+    if (unitMin < 0.0 && kd > 0.0)
+    {
+        const double muMax = 0.9 * Ad / (kd * -unitMin);
+        if (mu > muMax)
+        {
+            mu = muMax;
+            info.muClamped = true;
+        }
+    }
+
+    const auto e = designCoefficients (design.r1, design.r2, mu, design.kappa);
+    info.eff = e;
+    out.c1 = e.a1;
+    out.c3 = e.a3;
+    out.c5 = e.a5;
+    out.k = kd;
+    out.kk = kd * kd;
+    out.A = Ad;
+    out.kg = kd * design.inputGain * info.warpRateScale;
+    out.margin = Ad + kd * std::min (0.0, e.minSlope());
+    out.invMargin = 1.0 / out.margin;
+    if (e.a5 > 0.0 && kd > 0.0)
+    {
+        out.invPhiMin = 1.0 / (Ad + kd * std::min (0.0, e.a1 - e.a3 * e.a3 / (4.0 * e.a5)));
+        out.farXa = std::sqrt (2.0 * e.a3 / e.a5);
+        out.farQuinticScale = 2.0 / (kd * e.a5);
+    }
+    else
+    {
+        out.invPhiMin = 1.0 / Ad;
+        out.farXa = out.farQuinticScale = std::numeric_limits<double>::infinity();
+    }
+    return info;
+}
+
+template <std::floating_point T>
+struct SolveStats
+{
+    int iterations = 0;     ///< Newton/bisection corrections after the starting point
+    bool bisected = false;  ///< at least one bisection fallback
+    bool converged = true;
+    T residual {};
+};
+
+/// Solver tuning shared by the scalar and SIMD paths.
+template <std::floating_point T>
+struct SolverLimits
+{
+    static constexpr int kMaxIterations = 16;
+    static constexpr int kFarFieldAfter = 2;            ///< late far-field bound / slow-progress rule
+    static constexpr T kFarFieldWidth = T (0.25);       ///< predictor bracket wider than this => far field
+    static constexpr T tol = T (32) * std::numeric_limits<T>::epsilon();
+};
+
+/// Residual convergence test, relative to the magnitudes actually summed in R (A x, k f(x), b): the
+/// rounding floor of R grows with k |f(x)|, which dominates for large states (T4 stress).
+template <std::floating_point T>
+inline bool residualConverged (const ImplicitCoeffs<T>& c, T x, T fx, T r, T b) noexcept
+{
+    return std::abs (r) <= SolverLimits<T>::tol * (c.A * std::abs (x) + c.k * std::abs (fx) + std::abs (b));
+}
+
+/// Robust scalar solve of R(x) = A x + k f(x) - b = 0 starting from any finite xStart.
+/// Safeguarded Newton with three brackets (see comments). Never diverges; cannot produce NaN for finite
+/// inputs. Typical audio-rate cost: 1-3 corrections (T3); stress worst case <= 7 (T4).
+template <std::floating_point T>
+inline T solveImplicit (const ImplicitCoeffs<T>& c, T b, T xStart, SolveStats<T>& st) noexcept
+{
+    using L = SolverLimits<T>;
+    T xn = xStart;
+    T fxn = c.f (xn);
+    T r = c.A * xn + c.k * fxn - b;
+
+    // Bracket 1 (a priori): R' >= margin  =>  root within |R(xn)|/margin of xn. That bound is *tight*
+    // where f' is minimal (x^2 = 3 a3 / (10 a5), an inflection of f, so R'' = 0 too): there the exact
+    // Newton step lands on the bracket edge. T-001 used an open bracket built from the exact bound, so
+    // rounding rejected perfect Newton steps and the solver degraded to 16 bisections (T-002 diagnosis
+    // of the T3 low-f0 rows). Widen 2x; edges are inclusive.
+    const T w = T (2) * std::abs (r) * c.invMargin + std::numeric_limits<T>::min();
+    T lo = xn - w;
+    T hi = xn + w;
+    // "Tried" = the edge is an evaluated iterate (or we already stepped onto it once).
+    bool loTried = false, hiTried = false;
+
+    // Bracket 2 (free): R(0) = -b and R is increasing, so the root has the sign of b.
+    if (b > T (0) && lo < T (0))
+        lo = T (0);
+    else if (b < T (0) && hi > T (0))
+        hi = T (0);
+
+    // Bracket 3 (far field, rare): the predictor is poor only for huge states / kicks, typically Nyquist
+    // chatter (x1 ~ -x0, k f'(x0) >> 1). There Newton from near 0 overshoots ~100x and then contracts by
+    // only 4/5 per step on the x^5 branch. Clamp with the closed-form magnitude bound B (one pow, only
+    // on this path) and restart from +-B: R is convex beyond sqrt(0.3 a3/a5) < B, so Newton descends
+    // monotonically from the outside (Fourier condition).
+    bool farApplied = false;
+    auto applyFarField = [&] (bool restart) noexcept {
+        farApplied = true;
+        const T bound = c.rootMagnitudeBound (std::abs (b));
+        if (b >= T (0) && bound < hi)
+        {
+            hi = bound;
+            hiTried = false;
+        }
+        else if (b < T (0) && -bound > lo)
+        {
+            lo = -bound;
+            loTried = false;
+        }
+        if (restart)
+            xn = (b >= T (0)) ? hi : lo;
+    };
+    const bool farField = w > L::kFarFieldWidth * (T (1) + std::abs (xn));
+    if (farField)
+        applyFarField (true);
+    if (farField || ! (xn >= lo && xn <= hi))
+    {
+        xn = std::clamp (xn, lo, hi);
+        fxn = c.f (xn);
+        r = c.A * xn + c.k * fxn - b;
+    }
+
+    int it = 0;
+    bool bisected = false;
+    bool converged = false;
+    T prevStep = std::numeric_limits<T>::infinity();
+    for (;;)
+    {
+        if (residualConverged (c, xn, fxn, r, b))
+        {
+            converged = true;
+            break;
+        }
+        if (it >= L::kMaxIterations)
+            break;
+
+        if (r > T (0))
+        {
+            if (xn <= hi)
+            {
+                hi = xn;
+                hiTried = true;
+            }
+        }
+        else if (xn >= lo)
+        {
+            lo = xn;
+            loTried = true;
+        }
+
+        // Sign-change bracket already at rounding width: the root is pinned.
+        if (hi - lo <= L::tol * std::max (std::abs (lo), std::abs (hi)))
+        {
+            converged = true;
+            break;
+        }
+
+        // Late far-field detection (normally unreachable once the entry test fired).
+        if (it == L::kFarFieldAfter && ! farApplied)
+            applyFarField (false);
+
+        const T step = r / (c.A + c.k * c.df (xn));
+        T xNext = xn - step;
+        if (xNext < lo || xNext > hi)
+        {
+            // Newton left the bracket. If it left through an edge we have never evaluated, step onto that
+            // edge (one evaluation; e.g. the free edge x = 0 when the root sits at ~1e-14 on a locked
+            // fs/4 orbit, where Newton overshoots it by a hair every time). Otherwise bisect.
+            if (xNext < lo && ! loTried)
+            {
+                xNext = lo;
+                loTried = true;
+            }
+            else if (xNext > hi && ! hiTried)
+            {
+                xNext = hi;
+                hiTried = true;
+            }
+            else
+            {
+                xNext = T (0.5) * (lo + hi);
+                bisected = true;
+            }
+        }
+        else if (it > L::kFarFieldAfter && std::abs (step) > T (0.5) * std::abs (prevStep))
+        {
+            // rtsafe-style slow-progress rule (late only, so pre-quadratic steps at large k are fine).
+            xNext = T (0.5) * (lo + hi);
+            bisected = true;
+        }
+
+        const T taken = xNext - xn;
+        const bool tinyStep = std::abs (taken) <= L::tol * std::abs (xNext);
+        prevStep = taken;
+        xn = xNext;
+        fxn = c.f (xn);
+        r = c.A * xn + c.k * fxn - b;
+        ++it;
+        // Newton: quadratic convergence, so a rounding-level correction means the next one is ~0.
+        if (tinyStep)
+        {
+            converged = true;
+            break;
+        }
+    }
+
+    st.iterations = it;
+    st.bisected = bisected;
+    st.converged = converged;
+    st.residual = r;
+    return xn;
+}
+
+/// b of the implicit step.
+template <std::floating_point T>
+inline T implicitRhs (const ImplicitCoeffs<T>& c, T x0, T y0, T fx0, T uSum) noexcept
+{
+    return (T (1) - c.kk) * x0 + T (2) * c.k * y0 - c.k * fx0 + c.kg * uSum;
+}
+
+/// Predictor: f linearised about x0. Denominator >= margin > 0 because f'(x0) >= minSlope.
+template <std::floating_point T>
+inline T implicitPredictor (const ImplicitCoeffs<T>& c, T x0, T fx0, T dfx0, T b) noexcept
+{
+    return (b - c.k * (fx0 - dfx0 * x0)) / (c.A + c.k * dfx0);
+}
+
+// =============================================================================================
+// Scalar reference voice (also the unit-test oracle for the SIMD bank)
+// =============================================================================================
+
 /// Single ZDF-trapezoidal quintic Lienard voice.
-/// Per sample: one scalar monotone quintic solve, safeguarded Newton (bracketed, bisection fallback).
 template <std::floating_point T>
 class QuinticLienardCore
 {
 public:
-    static constexpr int kMaxIterations = 16;
+    static constexpr int kMaxIterations = SolverLimits<T>::kMaxIterations;
     using Design = LienardDesign;
 
     void prepare (double sampleRate) noexcept
@@ -121,7 +432,11 @@ public:
 
     void reset() noexcept { x = y = uPrev = T (0); }
 
-    void setState (T newX, T newY) noexcept { x = newX; y = newY; }
+    void setState (T newX, T newY) noexcept
+    {
+        x = newX;
+        y = newY;
+    }
 
     void setFrequency (double hz) noexcept
     {
@@ -141,47 +456,16 @@ public:
             u = T (0);
 
         const T x0 = x;
-        const T fx0 = fEval (x0);
-        const T dfx0 = dfEval (x0);
-        const T b = (T (1) - kk) * x0 + T (2) * k * y - k * fx0 + kg * (u + uPrev);
+        const T fx0 = c.f (x0);
+        const T b = implicitRhs (c, x0, y, fx0, u + uPrev);
         uPrev = u;
 
-        // Predictor: f linearised about x0. Denominator >= margin > 0 because f'(x0) >= minSlope.
-        T xn = (b - k * (fx0 - dfx0 * x0)) / (A + k * dfx0);
-        T r = residual (xn, b);
-
-        // R'(x) >= margin  =>  root lies within |R(xn)|/margin of xn.
-        T lo = xn - std::abs (r) / margin;
-        T hi = xn + std::abs (r) / margin;
-
-        int it = 0;
-        bool bisected = false;
-        while (std::abs (r) > tol * (std::abs (b) + A * std::abs (xn)) + std::numeric_limits<T>::min()
-               && it < kMaxIterations)
-        {
-            if (r > T (0))
-                hi = xn;
-            else
-                lo = xn;
-
-            T xNext = xn - r / (A + k * dfEval (xn));
-            if (! (xNext > lo && xNext < hi))
-            {
-                xNext = T (0.5) * (lo + hi);
-                bisected = true;
-            }
-            xn = xNext;
-            r = residual (xn, b);
-            ++it;
-        }
-
-        const T x1 = xn;
-        y -= k * (x0 + x1);
+        SolveStats<T> st;
+        const T x1 = solveImplicit (c, b, implicitPredictor (c, x0, fx0, c.df (x0), b), st);
+        y -= c.k * (x0 + x1);
         x = x1;
 
-        lastIterations = it;
-        lastBisected = bisected;
-        lastResidual = r;
+        lastStats = st;
 
         if (! (std::isfinite (x) && std::isfinite (y)))
             reset();
@@ -194,82 +478,34 @@ public:
     T getX() const noexcept { return x; }
     T getY() const noexcept { return y; }
     T radius() const noexcept { return std::sqrt (x * x + y * y); }
-    int getLastIterations() const noexcept { return lastIterations; }
-    bool getLastBisected() const noexcept { return lastBisected; }
-    T getLastResidual() const noexcept { return lastResidual; }
-    double getMargin() const noexcept { return double (margin); }
-    bool wasMuClamped() const noexcept { return muClamped; }
-    double getTheta() const noexcept { return theta; }
-    double getWarpRateScale() const noexcept { return warpRateScale; }
-    LienardCoeffs getEffectiveCoeffs() const noexcept { return eff; }
+    int getLastIterations() const noexcept { return lastStats.iterations; }
+    bool getLastBisected() const noexcept { return lastStats.bisected; }
+    bool getLastConverged() const noexcept { return lastStats.converged; }
+    T getLastResidual() const noexcept { return lastStats.residual; }
+    double getMargin() const noexcept { return double (c.margin); }
+    bool wasMuClamped() const noexcept { return info.muClamped; }
+    double getTheta() const noexcept { return info.theta; }
+    double getWarpRateScale() const noexcept { return info.warpRateScale; }
+    LienardCoeffs getEffectiveCoeffs() const noexcept { return info.eff; }
+    const ImplicitCoeffs<T>& getCoeffs() const noexcept { return c; }
 
 private:
-    T fEval (T v) const noexcept
-    {
-        const T v2 = v * v;
-        return v * (c1 + v2 * (c5 * v2 - c3));
-    }
-
-    T dfEval (T v) const noexcept
-    {
-        const T v2 = v * v;
-        return c1 + v2 * (T (5) * c5 * v2 - T (3) * c3);
-    }
-
-    T residual (T v, T b) const noexcept { return A * v + k * fEval (v) - b; }
-
     void update() noexcept
     {
-        theta = 2.0 * std::numbers::pi * f0 / fs;
-        const double kd = std::tan (0.5 * theta);
-        warpRateScale = design.compensateWarp ? theta / std::sin (theta) : 1.0;
-
-        double mu = design.mu * warpRateScale;
-        const double Ad = 1.0 + kd * kd;
-
-        // Uniqueness guard: require R'(x) >= 0.1 * (1 + k^2) for every x.
-        // minSlope is linear in mu, so the clamp is closed-form.
-        const double unitMin = designCoefficients (design.r1, design.r2, 1.0, design.kappa).minSlope();
-        muClamped = false;
-        if (unitMin < 0.0)
-        {
-            const double muMax = 0.9 * Ad / (kd * -unitMin);
-            if (mu > muMax)
-            {
-                mu = muMax;
-                muClamped = true;
-            }
-        }
-
-        eff = designCoefficients (design.r1, design.r2, mu, design.kappa);
-        c1 = T (eff.a1);
-        c3 = T (eff.a3);
-        c5 = T (eff.a5);
-        k = T (kd);
-        kk = T (kd * kd);
-        A = T (Ad);
-        kg = T (kd * design.inputGain * warpRateScale);
-        margin = T (Ad + kd * std::min (0.0, eff.minSlope()));
+        ImplicitCoeffs<double> cd;
+        info = computeImplicitCoeffs (design, f0, fs, cd);
+        c = cd.template as<T>();
     }
 
     static constexpr T kTiny = T (1.0e-15);
-    static constexpr T tol = T (32) * std::numeric_limits<T>::epsilon();
 
     double fs = 48000.0;
     double f0 = 440.0;
-    double theta = 0.0;
-    double warpRateScale = 1.0;
-    bool muClamped = false;
     Design design {};
-    LienardCoeffs eff {};
-
-    T c1 {}, c3 {}, c5 {};
-    T k {}, kk {}, A { T (1) }, kg {}, margin { T (1) };
+    ImplicitDesignInfo info {};
+    ImplicitCoeffs<T> c {};
     T x {}, y {}, uPrev {};
-
-    int lastIterations = 0;
-    bool lastBisected = false;
-    T lastResidual {};
+    SolveStats<T> lastStats {};
 };
 
 } // namespace sousa::ignition
