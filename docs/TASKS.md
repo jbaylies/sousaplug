@@ -10,5 +10,4 @@
 | `T-017`–`T-018` | **06 SALEM FRACTALIZER** — Complete, built, `pluginval` strictness-5 PASS, installed | All | `COMPLETE` | `main` |
 | `T-019`–`T-020` | **07 VELVET TORUS & THORP BUTTERFLY** — Complete, built, `pluginval` strictness-5 PASS, installed | All | `COMPLETE` | `main` |
 | `T-021`–`T-022` | **08 VORTEX SHEET** — Complete, built, `pluginval` strictness-5 PASS, installed | All | `COMPLETE` | `main` |
-| `T-023` | **09 ECOSYSTEM & GLASS MEMORY** — Math validation, Patankar 4-Band Organism + 64-Spin SK Glass DSP, processor & fixtures | Claude Opus | `COMPLETE` | `main` |
-| `T-024` | **09 ECOSYSTEM & GLASS MEMORY** — `ecosystem.yui` Reaction-Cycle Organism, 8×8 Spin Glass & Hold-Age Gauge UI | Codex Windows | `IN_PROGRESS` | `gui-win/T-024-ecosystem-ui` |
+| `T-023`–`T-024` | **09 ECOSYSTEM & GLASS MEMORY** — Complete, built, `pluginval` strictness-5 PASS, installed | All | `COMPLETE` | `main` |
