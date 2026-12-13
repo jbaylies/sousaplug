@@ -1,4 +1,70 @@
 # Copyright (C) 2026 John Baylies (Sousaplug)
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Pure-DSP validation harnesses (no YUP dependency: building these never builds YUP).
+#
+# From the suite build:      ctest --preset <preset>            (functional tests)
+#                            ctest --preset <preset> -L benchmark  (CPU benchmarks, slow, opt-in)
+# Without configuring YUP:   cmake -S tests -B build/dsp-tests -DCMAKE_BUILD_TYPE=Release
+#                            cmake --build build/dsp-tests && ctest --test-dir build/dsp-tests
+#
+# Each harness takes section IDs as arguments (no arguments = every section). The functional sections
+# are registered by default (label `functional`, ~10 s total at -O2). The CPU benchmark sections (T9,
+# T15: 3 x 10 s timing loops each) are registered only with -DSOUSA_DSP_BENCHMARKS=ON (label `benchmark`);
+# run them in Release, on an idle machine.
 
-# DSP and contract unit tests will be registered here starting in Phase 3.
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    # Standalone configuration of the DSP tests only.
+    cmake_minimum_required (VERSION 3.31)
+    project (sousaplug_dsp_tests LANGUAGES CXX)
+    set (CMAKE_CXX_STANDARD 20)
+    set (CMAKE_CXX_STANDARD_REQUIRED ON)
+    set (CMAKE_CXX_EXTENSIONS OFF)
+    enable_testing()
+    add_subdirectory ("${CMAKE_CURRENT_LIST_DIR}/../libs/sousa_params" sousa_params)
+    add_subdirectory ("${CMAKE_CURRENT_LIST_DIR}/../libs/sousa_dsp" sousa_dsp)
+endif()
+
+option (SOUSA_DSP_BENCHMARKS "Register the CPU benchmark sections of the DSP harnesses as tests" OFF)
+
+get_filename_component (sousa_repo_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+
+function (sousa_add_dsp_harness name source)
+    add_executable (${name} "${source}")
+    target_compile_features (${name} PRIVATE cxx_std_20)
+    # Harnesses include "plugins/ignition/dsp/..." and "tests/dsp/..." relative to the repository root.
+    target_include_directories (${name} PRIVATE "${sousa_repo_root}")
+    target_link_libraries (${name} PRIVATE sousa::dsp sousa::params)
+    if (MSVC)
+        target_compile_options (${name} PRIVATE /W4 /permissive- /Zc:__cplusplus /fp:precise)
+        target_compile_definitions (${name} PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options (${name} PRIVATE -Wall -Wextra)
+    endif()
+    set_target_properties (${name} PROPERTIES FOLDER "Sousaplug/Tests")
+endfunction()
+
+# ---- T-001/T-002: scalar Family 143 core (T1-T9) -------------------------------------------------
+sousa_add_dsp_harness (ignition_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/ignition_validation.cpp")
+add_test (NAME ignition_validation
+          COMMAND ignition_validation T1 T2 T3 T3b T4 T5 T6 T7 T8)
+set_tests_properties (ignition_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 300)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME ignition_validation_cpu COMMAND ignition_validation T9)
+    set_tests_properties (ignition_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
+
+# ---- T-002: 24-voice SIMD bank, Color, telemetry (T10-T15) ---------------------------------------
+sousa_add_dsp_harness (ignition_bank_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/ignition_bank_validation.cpp")
+add_test (NAME ignition_bank_validation
+          COMMAND ignition_bank_validation T10 T11 T12 T13 T14)
+set_tests_properties (ignition_bank_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 300)
+if (SOUSA_DSP_BENCHMARKS)
+    add_test (NAME ignition_bank_validation_cpu COMMAND ignition_bank_validation T15)
+    set_tests_properties (ignition_bank_validation_cpu PROPERTIES LABELS "dsp;benchmark" TIMEOUT 600 RUN_SERIAL TRUE)
+endif()
+
+# ---- T-005: engine, chord allocator, parameter contract, GUI telemetry consumer (E1-E11) ----------
+sousa_add_dsp_harness (ignition_engine_validation "${CMAKE_CURRENT_LIST_DIR}/dsp/ignition_engine_validation.cpp")
+add_test (NAME ignition_engine_validation COMMAND ignition_engine_validation)
+set_tests_properties (ignition_engine_validation PROPERTIES LABELS "dsp;functional" TIMEOUT 300)
