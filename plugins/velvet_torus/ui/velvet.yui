@@ -1,0 +1,325 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+component SkewDial : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property low: number = 0;
+    // Allow the full Hz range before the instance bindings initialise.
+    property high: number = 20000;
+    property reset: number = 0;
+    property tone: boolean = false;
+    property unit: number = tone ? 1000 : 1;
+    property displayValue: string = tone ? (dial.value >= 20000 ? "Open" : format ("%.1f kHz", dial.value / 1000)) :
+        (low == 20 ? (dial.value <= 20 ? "Off" : format ("%.0f Hz", dial.value)) : format ("%.2f Hz", dial.value));
+    property midpoint: number = 50;
+    property exponent: number = log (0.5) / log ((midpoint - low) / (high - low));
+
+    Caption { bounds: [0, 0, root.width, 24]; text: root.caption; }
+    Slider {
+        id: dial; bounds: [(root.width - 72) / 2, 24, 72, 72];
+        title: root.caption; sliderType: rotaryVerticalDrag;
+        drawing: Precision; productTint: palette.velvetTorus;
+        maximum: root.high; minimum: root.low; defaultValue: root.reset; skew: root.exponent;
+        resetPosition: pow ((root.reset - root.low) / (root.high - root.low), root.exponent);
+        dragSensitivity: 72.0 / 160; fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value / root.unit, input * root.unit >= root.low && input * root.unit <= root.high ? input * root.unit : dial.value); }
+                           else if (e.key == "up" || e.key == "right" || e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.low + (root.high - root.low) * pow (clamp (
+                                    pow ((dial.value - root.low) / (root.high - root.low), root.exponent) +
+                                    (e.key == "up" || e.key == "right" ? 0.01 : -0.01), 0, 1), 1 / root.exponent));
+                           }
+    }
+    Label {
+        id: readout; bounds: [(root.width - 84) / 2, 100, 84, 32];
+        drawing: ValueBox; title: root.caption; text: root.displayValue; sizePt: 16;
+        wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value / root.unit, input * root.unit >= root.low && input * root.unit <= root.high ? input * root.unit : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value / root.unit, input * root.unit >= root.low && input * root.unit <= root.high ? input * root.unit : dial.value); }
+    }
+}
+
+drawing Torus {
+    property theta: number[];
+    property u: number[];
+    property jitter: number[];
+    property pastTheta: number[];
+    property pastU: number[];
+    property pastA: number[];
+    property economy: boolean = false;
+    property still: boolean = false;
+    let iris: palette.velvetTorus;
+    let c: bounds.center;
+    let rings: economy ? 12 : 36;
+    let ribs: economy ? 24 : 72;
+    rect { bounds: bounds; fill: palette.plot; }
+    circle { center: c; radius: 118; visible: ! economy;
+             fillGradient: radialGradient (iris.withAlpha (0.17), c, iris.withAlpha (0), 118); }
+    group {
+        transform: transform.rotation (-24deg, c.x, c.y);
+        // Orthographic view rotated about X with cos = .6, sin = .8.
+        repeat i in 0 .. rings {
+            let v: i * 360deg / rings;
+            let r: 96 + 38 * cos (v);
+            let y: c.y - 30.4 * sin (v);
+            ellipse { bounds: [c.x - r, y - r * 0.6, 2 * r, 1.2 * r]; stroke: iris;
+                      strokeOpacity: 0.18 + 0.12 * sin (v); }
+        }
+        // Sample by projected major-axis angle. Each tube section projects to
+        // an ellipse with minor radius r times the view-normal dot product.
+        repeat j in 0 .. ribs {
+            let a: (j + 0.5) * 360deg / ribs;
+            let n: sqrt (1 - 0.64 * sin (a) * sin (a));
+            let x: c.x + 96 * cos (a) / n;
+            let y: c.y + 34.56 * sin (a) / n;
+            let h: 30.4 * abs (cos (a)) / n;
+            ellipse { bounds: [x - 38, y - h, 76, 2 * h]; transform: transform.rotation (a, x, y);
+                      stroke: palette.release; strokeOpacity: 0.24 + 0.14 * sin (a); }
+        }
+        // Discrete samples only. The last 16 marks are the current orbits.
+        repeat k in 0 .. (still ? 16 : 48) {
+            let bead: still || k >= 32;
+            let p: k % 16;
+            let t: (bead ? theta[p] : pastTheta[k]) * 360deg;
+            let b: (bead ? u[p] : pastU[k]) * 360deg;
+            let white: bead ? jitter[p] : pastA[k];
+            let d: 96 + 38 * cos (b);
+            let pos: point (c.x + d * cos (t), c.y + 0.6 * d * sin (t) - 30.4 * sin (b));
+            let size: bead ? 3.8 : 1.9;
+            let strength: bead ? 1 : 0.12 + k * 0.025;
+            circle { center: pos; radius: 14; visible: bead && ! economy;
+                     fillGradient: radialGradient (iris.withAlpha (0.85), pos, iris.withAlpha (0), 14); }
+            circle { center: pos; radius: size + 1; fill: palette.plot; visible: bead; }
+            circle { center: pos; radius: size; fill: iris; fillOpacity: strength; }
+            circle { center: pos; radius: size; fill: colors.white; fillOpacity: white * strength; }
+        }
+    }
+}
+
+drawing Butterfly {
+    property lo: number[];
+    property hi: number[];
+    property angles: number[];
+    property swaps: number[];
+    property offsets: number[];
+    property centre: number = 1;
+    property left: number[];
+    property right: number[];
+    let iris: palette.velvetTorus;
+    let small: defaultFont.withHeight (12);
+    rect { bounds: bounds; fill: palette.plot; }
+    repeat s in 0 .. 5 {
+        let x: 14 + 46 * s;
+        rect { bounds: [x + 1, 5, 44, 198]; fill: iris; fillOpacity: s % 2 == 0 ? 0.055 : 0; }
+        rect { bounds: [x + 3, 210, 40, 4]; fill: palette.grid; }
+        rect { bounds: [x + 3, 210, 40 * swaps[s], 4]; fill: iris; }
+        text { bounds: [x, 216, 46, 18]; text: format ("%.0f%%", 100 * swaps[s]); fill: palette.textMuted; font: small; }
+    }
+    repeat k in 0 .. 80 {
+        let x: 14 + 46 * floor (k / 16);
+        let a: 10.5 + 6 * lo[k];
+        let b: 10.5 + 6 * hi[k];
+        let w: sin (angles[k] * 90deg);
+        let cross: w * w;
+        line { from: [x, a]; to: [x + 46, a]; stroke: palette.release; strokeOpacity: 1 - cross; }
+        line { from: [x, b]; to: [x + 46, b]; stroke: palette.release; strokeOpacity: 1 - cross; }
+        line { from: [x, a]; to: [x + 46, b]; stroke: iris; strokeOpacity: cross; strokeWidth: 1.5; }
+        line { from: [x, b]; to: [x + 46, a]; stroke: iris; strokeOpacity: cross; strokeWidth: 1.5; }
+    }
+    repeat i in 0 .. 32 {
+        let y: 10.5 + 6 * i;
+        rect { bounds: [4, y - 2, 8, 4]; fill: iris; fillOpacity: 0.14 + 0.86 * offsets[i] / max (centre, 0.01); }
+        rect { bounds: [246, y - 2, 8, 4]; fill: iris; fillOpacity: min (1, 10 * left[i] * left[i]); }
+        rect { bounds: [256, y - 2, 8, 4]; fill: palette.release; fillOpacity: min (1, 10 * right[i] * right[i]); }
+    }
+}
+
+drawing Monitor {
+    property lock: number = 0;
+    property error: number = 0;
+    property history: number[];
+    property probes: number[];
+    property hz: number[];
+    property bands: number[];
+    property centres: number[];
+    property still: boolean = false;
+    let iris: palette.velvetTorus;
+    let small: defaultFont.withHeight (12);
+    // Compress signed gain monotonically so large peaks stay in the plot.
+    let c: point (32, 36);
+    let gain: abs (history[63]);
+    rect { bounds: bounds; fill: palette.plot; }
+    circle { center: c; radius: 26; stroke: palette.outline; }
+    repeat i in 0 .. 32 {
+        let a: i * 11.25deg;
+        line { from: polar (c, i % 4 == 0 ? 10 : 16, a); to: polar (c, 24, a);
+               stroke: iris; strokeWidth: 2.5; strokeOpacity: still ? 0.8 : 0.17 + 0.83 * gain / (gain + 0.5); }
+    }
+    circle { center: c; radius: 4; fill: palette.text; }
+    rect { bounds: [65, 10, 145, 24]; cornerRadius: 5; fill: lock == 2 ? iris : palette.surface;
+           stroke: lock == 0 ? palette.outline : iris; }
+    text { bounds: [65, 10, 145, 24]; font: small; fill: lock == 2 ? palette.onAccent : (lock == 1 ? iris : palette.textMuted);
+           text: lock == 2 ? "PITCH-EXACT" : (lock == 1 ? "WET PITCH-EXACT" : "CLOUD · MODULATED"); }
+    text { bounds: [66, 36, 78, 22]; text: "Phase error"; font: small; fill: palette.textMuted; }
+    // Fixed-pitch cells keep the scientific readout steady across font fallbacks.
+    let power10: error > 0 ? floor (log10 (max (error, 1e-30))) : 0;
+    let rounded: round (error / pow (10, power10) * 10);
+    let mantissa: rounded >= 100 ? 10 : rounded;
+    let exponent: rounded >= 100 ? power10 + 1 : power10;
+    repeat d in 0 .. 7 {
+        let glyph: [format ("%.0f", floor (mantissa / 10)), ".", format ("%.0f", mantissa % 10), "e",
+                    exponent < 0 ? "−" : "+", format ("%.0f", floor (abs (exponent) / 10)), format ("%.0f", abs (exponent) % 10)][d];
+        text { bounds: [146 + 8 * d, 36, 8, 22]; text: glyph; font: small; fill: palette.text; }
+    }
+    text { bounds: [0, 67, 216, 18]; text: "AM PROBES    /    Hz"; font: small; fill: iris; }
+    line { from: [4, 116]; to: [212, 116]; stroke: palette.boundary; }
+    repeat j in 0 .. 8 {
+        let x: 4 + 26 * j;
+        let h: 28 * probes[j] / (1 + abs (probes[j]));
+        rect { bounds: [x + 6, 116 - max (0, h), 14, abs (h)]; fill: h >= 0 ? iris : palette.release; }
+        text { bounds: [x, 143, 26, 18]; font: small; fill: palette.textMuted;
+               text: hz[j] < 1000 ? format ("%.0f", hz[j]) : format ("%.1fk", hz[j] / 1000); }
+    }
+    line { from: [8, 193]; to: [208, 193]; stroke: palette.grid; }
+    repeat t in 0 .. 64 {
+        let x: 9 + 3.14 * t;
+        let y: 193 - 31 * history[t] / (1 + abs (history[t]));
+        vertex { at: [x, y]; base: [x, 193]; strokeWidth: 2; stroke: iris; fill: iris; fillOpacity: 0.18; }
+    }
+    text { bounds: [0, 221, 216, 17]; text: "440 Hz    /    SIGNED GAIN"; font: small; fill: palette.textMuted; }
+    line { from: [8, 248]; to: [208, 248]; stroke: palette.grid; }
+    repeat b in 0 .. 48 {
+        let x: 8 + 197 * log (centres[b] / centres[0]) / log (centres[47] / centres[0]);
+        rect { bounds: [x, 307 - 54 * bands[b], 3, 54 * bands[b]]; fill: palette.release; }
+    }
+    text { bounds: [0, 309, 216, 22]; text: "30 Hz      WET SPECTRUM      16k"; font: small; fill: palette.release; }
+}
+
+drawing WetLevel {
+    property samples: number[];
+    repeat i in 0 .. 64 {
+        vertex { at: [2 + 4 * i, 27 - 26 * samples[i]]; base: [2 + 4 * i, 27];
+                 stroke: palette.release; strokeWidth: 1.5; fill: palette.release; fillOpacity: 0.2; }
+    }
+}
+
+component SignalDetails : Component {
+    property still: boolean = false;
+    Caption { bounds: [0, 0, 284, 24]; text: format ("Frame %.0f    ·    Step %.0f", telemetry.sequence, telemetry.mapSteps); ink: palette.velvetTorus; }
+    Caption { bounds: [0, 24, 284, 24]; text: format ("Rate %.2f Hz    ·    Depth %.1f%%", telemetry.rate, telemetry.depth * 100); }
+    Caption { bounds: [0, 48, 284, 24]; text: format ("Diffusion %.1f%%    ·    Size %.0f%%", telemetry.diffusion * 100, telemetry.size * 100); }
+    Caption { bounds: [0, 72, 284, 24]; text: format ("Cloud %.1f%%    ·    Tone %.0f Hz", telemetry.cloud * 100, telemetry.toneHz); }
+    Caption { bounds: [0, 96, 284, 24]; text: format ("Width %.0f%%    ·    Bass Lock ", telemetry.width * 100) + (telemetry.bassLockHz <= 20 ? "Off" : format ("%.0f Hz", telemetry.bassLockHz)); }
+    Caption { bounds: [0, 120, 284, 24]; text: format ("Mix %.0f%%    ·    %.0f lines", telemetry.mix * 100, telemetry.activeVoiceOrModeCount); }
+    Caption { bounds: [0, 144, 284, 24]; text: format ("RMS    In %.4f    ·    Out %.4f", telemetry.inputRms, telemetry.outputRms); }
+    Caption { bounds: [0, 168, 284, 24]; text: format ("Wet RMS %.4f    ·    ", telemetry.wetRms) + (telemetry.wetRms > 0 ? format ("%.1f dBFS", telemetry.wetDb) : "−∞ dBFS"); ink: palette.release; }
+    Component { bounds: [14, 198, 256, 30]; drawing: WetLevel; samples: telemetry.wetHistory; visible: ! root.still; }
+}
+
+component VelvetEditor : Component {
+    property details: boolean = false;
+    drawing: Chassis;
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = params.bypass >= 0.5 || (live && telemetry.bypassed >= 0.5);
+    property still: boolean = false;
+    property economy: boolean = false;
+
+    Caption { bounds: [16, 12, 88, 32]; text: "SOUSAPLUG"; ink: palette.textMuted; }
+    Caption { bounds: [108, 12, 36, 32]; text: "07"; sizePt: 20; ink: palette.velvetTorus; }
+    Caption { bounds: [150, 12, 386, 32]; text: "VELVET TORUS & THORP BUTTERFLY"; sizePt: 20; justification: centerLeft; }
+    Caption { bounds: [536, 12, 168, 32]; text: root.live ? format ("%.1f kHz    ·    %.0f samples", telemetry.sampleRate / 1000, telemetry.latencySamples) : "Waiting for audio"; ink: palette.textMuted; }
+    TextButton {
+        bounds: [712, 12, 96, 32]; text: "Display"; drawing: DisplayButton;
+        onClick: set (options.open, true);
+        Menu {
+            id: options;
+            MenuItem { text: "Signal details"; ticked: root.details; onClick: set (root.details, ! root.details); }
+            MenuItem { text: "Reduced motion"; ticked: root.still; onClick: set (root.still, ! root.still); }
+            MenuItem { text: "Reduced GPU"; ticked: root.economy; onClick: set (root.economy, ! root.economy); }
+        }
+    }
+    ToggleButton { bounds: [824, 12, 120, 32]; title: "Bypass"; drawing: Power; checked <=> params.bypass; }
+
+    Component {
+        bounds: [12, 68, 304, 296]; class: panel;
+        Caption { bounds: [10, 3, 158, 26]; justification: centerLeft; text: root.details ? "SIGNAL DETAILS" : "TORUS ORBIT"; ink: palette.velvetTorus; }
+        Caption { bounds: [168, 3, 126, 26]; text: root.live ? format ("%.2f steps/s", telemetry.tickHz) : "—"; }
+        Component { bounds: [10, 30, 284, 238]; drawing: Torus; visible: root.live && ! root.details; opacity: root.off ? 0.45 : 1;
+                    theta: telemetry.torusTheta; u: telemetry.torusU; jitter: telemetry.torusA;
+                    pastTheta: telemetry.trailTheta; pastU: telemetry.trailU; pastA: telemetry.trailA;
+                    still: root.still; economy: root.economy; }
+        SignalDetails { bounds: [10, 30, 284, 238]; visible: root.live && root.details; still: root.still; }
+        Caption { bounds: [0, 268, 304, 26]; text: root.details ? "Tap offset   →   5 stages   →   L² / R²" : "Family 144 · twist + jitter on T³"; ink: palette.textMuted; }
+    }
+    Component {
+        bounds: [324, 68, 288, 296]; class: panel;
+        Caption { bounds: [10, 3, 152, 26]; justification: centerLeft; text: "THORP BUTTERFLY"; ink: palette.velvetTorus; }
+        Caption { bounds: [162, 3, 120, 26]; text: root.live ? format ("Spread  %.1f lines", telemetry.spreadLines) : "—"; }
+        Component { bounds: [10, 30, 268, 238]; drawing: Butterfly; visible: root.live; opacity: root.off ? 0.45 : 1;
+                    lo: telemetry.pairLo; hi: telemetry.pairHi; angles: telemetry.angles; swaps: telemetry.stageSwap;
+                    offsets: telemetry.offsetMs; centre: telemetry.centreMs; left: telemetry.tapL; right: telemetry.tapR; }
+        Caption { bounds: [0, 268, 288, 26]; text: "Family 238 · 5 stages · swap energy"; ink: palette.textMuted; }
+    }
+    Component {
+        bounds: [620, 68, 236, 362]; class: panel;
+        Component { bounds: [10, 14, 216, 334]; drawing: Monitor; visible: root.live; opacity: root.off ? 0.45 : 1;
+                    lock: telemetry.pitchLock; error: telemetry.phaseError; history: telemetry.ampHistory; still: root.still;
+                    probes: telemetry.probeAmp; hz: telemetry.probeHz; bands: telemetry.spectrum; centres: telemetry.spectrumHz; }
+    }
+    Component {
+        bounds: [12, 372, 600, 58]; class: panel;
+        Caption { bounds: [0, 3, 168, 24]; text: root.live ? format ("Loop gain   %.3f", telemetry.loopGain) : "—"; ink: palette.velvetTorus; }
+        Caption { bounds: [168, 3, 144, 24]; text: root.live ? format ("RT60   %.2f s", telemetry.rt60) : "—"; }
+        Caption { bounds: [312, 3, 288, 24]; text: root.live ? format ("Butterfly gain   %.5f", telemetry.butterflyGain) + (telemetry.butterflyGain <= 1 ? "  ≤  1" : "  >  1") : "—";
+                  ink: telemetry.butterflyGain <= 1 ? palette.velvetTorus : palette.warning; }
+        Caption { bounds: [0, 29, 168, 24]; text: root.live ? (telemetry.fading >= 0.5 ? "RESIZING" : format ("Centre   %.2f ms", telemetry.centreMs)) : "—"; ink: telemetry.fading >= 0.5 ? palette.threshold : palette.textMuted; }
+        Caption { bounds: [168, 29, 212, 24]; text: root.live ? format ("Span   %.2f – %.2f ms", telemetry.spanLoMs, telemetry.spanHiMs) : "—"; ink: palette.textMuted; }
+        Caption { bounds: [380, 29, 220, 24]; text: root.live ? format ("Wet L/R   %+.2f", telemetry.wetCorrelation) : "—"; ink: palette.textMuted; }
+    }
+    Component {
+        bounds: [868, 68, 80, 362]; class: panel;
+        Caption { bounds: [0, 3, 80, 20]; text: "IN"; sizePt: typeCaption; }
+        Component { bounds: [0, 22, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+        Caption { bounds: [0, 182, 80, 20]; text: "OUT"; sizePt: typeCaption; }
+        Component { bounds: [0, 201, 80, 159]; drawing: StereoMeter; valid: root.live;
+                    leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+    }
+    Component {
+        bounds: [12, 438, 936, 150]; class: panel;
+        SkewDial { bounds: [8, 8, 92, 132]; caption: "Rate";
+                   low: 0.05; high: 8; midpoint: 0.8; reset: 0.5; amount <=> params.rate; }
+        DialCell { bounds: [100, 8, 92, 132]; caption: "Depth"; tint: palette.velvetTorus; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 50; amount <=> params.depth; }
+        DialCell { bounds: [192, 8, 92, 132]; caption: "Diffusion"; tint: palette.velvetTorus; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 70; amount <=> params.diffusion; }
+        DialCell { bounds: [284, 8, 92, 132]; caption: "Size"; tint: palette.velvetTorus; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 40; amount <=> params.size; }
+        DialCell { bounds: [376, 8, 92, 132]; caption: "Cloud"; tint: palette.velvetTorus; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 0; amount <=> params.cloud; }
+        SkewDial { bounds: [468, 8, 92, 132]; caption: "Tone";
+                   low: 1000; high: 20000; midpoint: 5000; tone: true; reset: 12000; amount <=> params.tone_hz; }
+        DialCell { bounds: [560, 8, 92, 132]; caption: "Width"; tint: palette.velvetTorus; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   high: 150; reset: 100; amount <=> params.width; }
+        SkewDial { bounds: [652, 8, 92, 132]; caption: "Bass Lock";
+                   low: 20; high: 500; midpoint: 120; reset: 90; amount <=> params.bass_lock_hz; }
+        DialCell { bounds: [744, 8, 92, 132]; caption: "Mix"; tint: palette.velvetTorus; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   reset: 50; amount <=> params.mix; }
+        DialCell { bounds: [836, 8, 92, 132]; caption: "Output"; tint: palette.velvetTorus; dialTop: 24; valueTop: 100; valueWidth: 84;
+                   low: -24; high: 12; bipolar: true; display: "%+.1f dB"; reset: 0; amount <=> params.output_db; }
+    }
+}
+
+VelvetEditor {}
