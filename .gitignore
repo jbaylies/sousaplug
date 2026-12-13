@@ -1,0 +1,23 @@
+# Build directories
+build/
+build-*/
+out/
+cmake-build-*/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+*.xcodeproj/xcuserdata/
+
+# Local secrets / agent runtime configs
+.mcp.json
+.env
+.env.local
+
+# Temporary visual diffs / captures
+*.tmp.png
+scratch/

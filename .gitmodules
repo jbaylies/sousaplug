@@ -1,0 +1,3 @@
+[submodule "external/yup"]
+	path = external/yup
+	url = https://github.com/kunitoki/yup.git
