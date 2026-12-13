@@ -1,0 +1,311 @@
+// Copyright (C) 2026 John Baylies (Sousaplug)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import "../../../libs/sousa_ui/yui/controls.yui";
+
+drawing Chassis {
+    rect { bounds: bounds; fill: palette.background; }
+    rect { bounds: [0, 0, 960, 56]; fill: palette.surface; }
+    line { from: [0, 55.5]; to: [960, 55.5]; stroke: palette.outline; }
+}
+
+drawing Levels {
+    use Panel { bounds: bounds; }
+    line { from: [16, 264]; to: [176, 264]; stroke: palette.outline; }
+}
+
+component CutDial : Component {
+    property alias amount <=> dial.value;
+    property caption: string = "";
+    property low: number = 0;
+    property high: number = 100;
+    property reset: number = 0;
+    property midpoint: number = 50;
+    property exponent: number = log (0.5) / log ((midpoint - low) / (high - low));
+
+    Caption { bounds: [0, 0, root.width, 24]; text: root.caption; }
+    Slider {
+        id: dial; bounds: [(root.width - 72) / 2, 24, 72, 72];
+        title: root.caption; sliderType: rotaryVerticalDrag;
+        drawing: Precision; productTint: palette.triadicPhantasm;
+        minimum: root.low; maximum: root.high; defaultValue: root.reset; skew: root.exponent;
+        resetPosition: pow ((root.reset - root.low) / (root.high - root.low), root.exponent);
+        dragSensitivity: 72.0 / 160; fineDragScale: 0.1; fineDragModifier: shift;
+        wantsKeyboardFocus: true;
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "home") { take (); set (dial.value, root.reset); }
+                           else if (e.key == "return") { take (); readout.edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+                           else if (e.key == "up" || e.key == "right" || e.key == "down" || e.key == "left") {
+                               take ();
+                               set (dial.value, root.low + (root.high - root.low) * pow (clamp (
+                                    pow ((dial.value - root.low) / (root.high - root.low), root.exponent) +
+                                    (e.key == "up" || e.key == "right" ? 0.01 : -0.01), 0, 1), 1 / root.exponent));
+                           }
+    }
+    Label {
+        id: readout; bounds: [(root.width - 104) / 2, 100, 104, 32];
+        drawing: ValueBox; title: root.caption; text: dial.value >= 1000 ? format ("%.2f kHz", dial.value / 1000) : format ("%.0f Hz", dial.value);
+        wantsKeyboardFocus: true;
+        onDoubleClick: edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value);
+        onKeyPress: (e) => if (e.key == "return") { take (); edit (dial.value, dial.value, input >= root.low && input <= root.high ? input : dial.value); }
+    }
+}
+
+drawing Routing {
+    property modeIndex: number = 0;
+    rect { bounds: bounds.reduced (1); cornerRadius: 7; fill: palette.plot;
+           stroke: focused ? palette.focus : (hovered ? palette.text : palette.boundary); strokeWidth: focused ? 2 : 1; }
+    repeat i in 0 .. 3 {
+        let cell: rect (i * 88, 0, 88, 32);
+        let active: modeIndex == i;
+        rect { bounds: cell.reduced (2); cornerRadius: 5; fill: palette.triadicPhantasm; visible: active; }
+        text { bounds: cell; text: i == 0 ? "Self" : (i == 1 ? "Ghost" : "Imprint");
+               font: defaultFont.withHeight (14); fill: active ? palette.onAccent : palette.text; }
+        line { from: [cell.x + 24, 26]; to: [cell.right - 24, 26]; stroke: palette.onAccent; visible: active; }
+    }
+}
+
+component Header : Component {
+    property reducedMotion: boolean = false;
+    property reducedGpu: boolean = false;
+    property detail: boolean = false;
+    Caption { bounds: [16, 12, 88, 32]; text: "SOUSAPLUG"; ink: palette.textMuted; }
+    Caption { bounds: [108, 12, 36, 32]; text: "04"; sizePt: typeTitle; ink: palette.triadicPhantasm; }
+    Caption { bounds: [150, 12, 200, 32]; text: "TRIADIC PHANTASM"; sizePt: typeTitle; justification: centerLeft; }
+    Slider {
+        id: route; bounds: [360, 12, 264, 32]; drawing: Routing;
+        minimum: 0; maximum: 2; interval: 1; value <=> params.mode; modeIndex: params.mode;
+        title: params.mode == 0 ? "Self" : (params.mode == 1 ? "Ghost" : "Imprint");
+        wantsKeyboardFocus: true;
+        onPress: (e) => { take (); set (route.value, clamp (floor (e.x / 88), 0, 2)); }
+        onWheel: (e) => if (! self.focused) take ();
+        onKeyPress: (e) => if (e.key == "left") { take (); set (route.value, max (0, route.value - 1)); }
+                           else if (e.key == "right") { take (); set (route.value, min (2, route.value + 1)); }
+                           else if (e.key == "space") { take (); set (route.value, route.value >= 2 ? 0 : route.value + 1); }
+    }
+    TextButton {
+        bounds: [712, 12, 96, 32]; text: "Display"; drawing: DisplayButton;
+        onClick: set (options.open, true);
+        Menu {
+            id: options;
+            MenuItem { text: "Signal details"; ticked: root.detail; onClick: set (root.detail, ! root.detail); }
+            MenuItem { text: "Reduced motion"; ticked: root.reducedMotion; onClick: set (root.reducedMotion, ! root.reducedMotion); }
+            MenuItem { text: "Reduced GPU"; ticked: root.reducedGpu; onClick: set (root.reducedGpu, ! root.reducedGpu); }
+        }
+    }
+    ToggleButton { title: "Bypass"; bounds: [824, 12, 120, 32]; drawing: Power; checked <=> params.bypass; }
+}
+
+drawing Slopes {
+    property a: number = 1;
+    property b: number = 2;
+    property c: number = 3;
+    property lockLevel: number = 0;
+    property balance: number = 0;
+    property economy: boolean = false;
+    let ink: palette.triadicPhantasm;
+    let small: defaultFont.withHeight (12);
+    let origin: point (102, 56);
+    line { from: [10, 56]; to: [194, 56]; stroke: palette.grid; }
+    line { from: [102, 8]; to: [102, 104]; stroke: palette.grid; }
+    // Mirrored samples at equal lag intervals along each of the three read lines.
+    repeat i in 0 .. 3 {
+        let slope: i == 0 ? a : (i == 1 ? b : c);
+        let dy: slope * 15;
+        let tone: i == 0 ? palette.release : (i == 1 ? palette.text : ink);
+        line { from: [16, 56 + dy]; to: [188, 56 - dy]; stroke: tone; strokeWidth: 1.5; }
+        repeat j in 0 .. 2 {
+            let sign: j == 0 ? -1 : 1;
+            let tip: point (102 + sign * 86, 56 - sign * dy);
+            circle { center: tip; radius: 10; visible: ! economy;
+                     fillGradient: radialGradient (tone.withAlpha (0.55), tip, tone.withAlpha (0), 10); }
+            circle { center: tip; radius: 3; fill: tone; }
+            repeat k in 1 .. 6 {
+                line { from: [102 + sign * 14 * k, 54 - sign * dy * 14 * k / 86];
+                       to: [102 + sign * 14 * k, 58 - sign * dy * 14 * k / 86]; stroke: tone; visible: ! economy; }
+            }
+        }
+    }
+    circle { center: origin; radius: 4; fill: palette.text; }
+    text { bounds: [204, 10, 182, 18]; text: "SLOPE RATIO"; font: small; fill: palette.textMuted; }
+    text { bounds: [204, 28, 182, 24]; text: format ("%.0f : %.3f : %.3f", a, b, c);
+           font: defaultFont.withHeight (18); fill: palette.text; }
+    text { bounds: [204, 60, 182, 18]; text: format ("Odd D     %.0f%%     Even S", balance * 100); font: small; fill: palette.textMuted; }
+    rect { bounds: [224, 86, 142, 4]; fill: palette.release; }
+    rect { bounds: [224, 86, 142 * balance, 4]; fill: ink; }
+    circle { center: [224 + 142 * balance, 88]; radius: 4; fill: palette.text; }
+    arc { center: [450, 55]; radius: 40; from: 135deg; to: 405deg; stroke: palette.grid; strokeWidth: 5; cap: round; }
+    arc { center: [450, 55]; radius: 40; from: 135deg; to: 135deg + 270deg * lockLevel;
+          stroke: ink; strokeWidth: 5; cap: round; visible: lockLevel > 0; }
+    text { bounds: [406, 36, 88, 34]; text: format ("%.0f%%", lockLevel * 100); font: defaultFont.withHeight (26); fill: ink; }
+    text { bounds: [392, 82, 116, 20]; text: "TRIAD LOCK"; font: small; fill: palette.textMuted; }
+}
+
+drawing Spectrum {
+    property dry: number[];
+    property wet: number[];
+    property share: number[];
+    property hz: number[];
+    property selectedBand: number = 16;
+    property still: boolean = false;
+    property economy: boolean = false;
+    let ink: palette.triadicPhantasm;
+    let small: defaultFont.withHeight (12);
+    let count: len (dry) == 32 && len (wet) == 32 && len (share) == 32 && len (hz) == 32 ? 32 : 0;
+    rect { bounds: bounds.reduced (1); stroke: palette.focus; strokeWidth: 2; visible: focused; }
+    repeat j in 0 .. 5 {
+        let y: 12 + 32 * j;
+        line { from: [40, y]; to: [488, y]; stroke: palette.grid; }
+        text { bounds: [4, y - 8, 32, 16]; text: format ("%.0f", -24 * j); font: small; fill: palette.textMuted; }
+    }
+    repeat i in 0 .. count {
+        let x: 47 + 14 * i;
+        let yd: 140 - (still ? 8 * round (16 * dry[i]) : 128 * dry[i]);
+        let yw: 140 - (still ? 8 * round (16 * wet[i]) : 128 * wet[i]);
+        let p: point (x, yw);
+        let ratio: share[i];
+        rect { bounds: [x - 7, 6, 14, 134]; fill: palette.focus; fillOpacity: 0.13; visible: i == selectedBand; }
+        rect { bounds: [x - 6, yd, 12, 140 - yd]; fill: palette.boundary; fillOpacity: 0.48; }
+        line { from: [x - 6, yd]; to: [x + 6, yd]; stroke: palette.release; strokeWidth: 2; visible: dry[i] > 0; }
+        rect { bounds: [x - 2, yw, 4, 140 - yw]; fill: ink; fillOpacity: 0.5 + ratio * 0.5; }
+        circle { center: p; radius: 16; visible: ! economy && ! still && wet[i] > 0;
+                 fillGradient: radialGradient (ink.withAlpha (0.76 * ratio), p, ink.withAlpha (0), 16); }
+        polygon { center: p; sides: 4; radius: still ? 3 : 2 + ratio * 3; fill: ink; visible: wet[i] > 0; }
+        circle { center: p; radius: 1.6; fill: palette.text; visible: ratio > 0.5 && wet[i] > 0; }
+        text { bounds: [x - 21, 143, 42, 16]; font: small; fill: palette.textMuted;
+               text: hz[i] < 1000 ? format ("%.0f", hz[i]) : format ("%.1fk", hz[i] / 1000);
+               visible: i == 0 || i == 5 || i == 10 || i == 15 || i == 20 || i == 25 || i == 31; }
+        group {
+            visible: i == selectedBand;
+            polygon { center: [x, 7]; sides: 3; radius: 4; angle: 90deg; fill: palette.focus; }
+            text { bounds: [6, 166, 92, 22]; text: format ("%.1f Hz", hz[i]); font: defaultFont.withHeight (14); fill: palette.text; }
+            text { bounds: [98, 166, 138, 22]; text: dry[i] > 0 ? format ("Dry %.1f dBFS", dry[i] * 96 - 96) : "Dry ≤ −96 dBFS"; font: small; fill: palette.release; }
+            text { bounds: [236, 166, 138, 22]; text: wet[i] > 0 ? format ("Wet %.1f dBFS", wet[i] * 96 - 96) : "Wet ≤ −96 dBFS"; font: small; fill: ink; }
+            text { bounds: [374, 166, 132, 22]; text: format ("Phantom %.0f%%", ratio * 100); font: small; fill: palette.text; }
+        }
+    }
+}
+
+drawing SourceBadge {
+    property fallback: boolean = false;
+    let tone: fallback ? palette.warning : palette.triadicPhantasm;
+    rect { bounds: bounds.reduced (1); cornerRadius: 6; fill: tone; fillOpacity: 0.09; stroke: tone; strokeOpacity: 0.48; }
+}
+
+drawing Recess {
+    rect { bounds: bounds; fill: palette.plot; }
+}
+
+component Details : Component {
+    Caption { bounds: [8, 8, 496, 24]; ink: palette.triadicPhantasm;
+              text: format ("Host %.1f kHz    ·    Operator %.1f kHz    ·    %.0f×", telemetry.sampleRate / 1000, telemetry.operatorRate / 1000, telemetry.oversampling); }
+    Caption { bounds: [8, 38, 496, 24]; text: format ("Window ±%.2f ms    ·    Latency %.0f samples    ·    Frame %.0f", telemetry.windowMs, telemetry.latencySamples, telemetry.sequence); }
+    Caption { bounds: [8, 68, 496, 24]; text: "Requested " + (telemetry.mode == 0 ? "Self" : (telemetry.mode == 1 ? "Ghost" : "Imprint")) +
+              "    ·    Playing " + (telemetry.effectiveMode == 0 ? "Self" : (telemetry.effectiveMode == 1 ? "Ghost" : "Imprint")) +
+              format ("    ·    Route ID %.0f", telemetry.activeVoiceOrModeCount); }
+    Caption { bounds: [8, 98, 496, 24]; text: format ("Morph %.1f%%    ·    Law %.2f    ·    Low cut %.0f Hz", telemetry.morph * 100, telemetry.law, telemetry.lowCutHz); }
+    Caption { bounds: [8, 128, 496, 24]; text: format ("Width %.1f%%    ·    Mix %.1f%%    ·    Even energy %.1f%%", telemetry.width * 100, telemetry.mix * 100, telemetry.triadRatio * 100); }
+    Caption { bounds: [8, 158, 496, 24]; text: format ("Main detector %.1f dBFS    ·    Normalization %+.1f dB", telemetry.envelopeDb, telemetry.normGainDb); }
+    Caption { bounds: [8, 188, 496, 24]; text: (telemetry.wetRms > 0 ? format ("Wet RMS %.1f dBFS", 20 * log10 (telemetry.wetRms)) : "Wet RMS −∞ dBFS") +
+              format ("    ·    Ceiling %.2f%%", telemetry.limiter * 100); }
+    Caption { bounds: [8, 218, 496, 24]; ink: palette.triadicPhantasm;
+              text: (telemetry.sidechainConnected >= 0.5 ? "Aux audio present" : "No aux audio") +
+                    (telemetry.sidechainActive >= 0.5 ? "    ·    Latched" : "    ·    Unlatched"); }
+    Caption { bounds: [8, 248, 496, 24]; text: (telemetry.sidechainPeak > 0 ? format ("SC peak %.1f dBFS", 20 * log10 (telemetry.sidechainPeak)) : "SC peak −∞ dBFS") +
+              (telemetry.sidechainRms > 0 ? format ("    ·    RMS %.1f dBFS", 20 * log10 (telemetry.sidechainRms)) : "    ·    RMS −∞ dBFS"); }
+    Caption { bounds: [8, 278, 496, 24]; text: format ("Sidechain detector %.1f dBFS", telemetry.sidechainEnvDb); }
+}
+
+component Monitor : Component {
+    property detail: boolean = false;
+    property reducedMotion: boolean = false;
+    property reducedGpu: boolean = false;
+    property live: boolean = telemetry.live && telemetry.sampleRate > 0;
+    property off: boolean = params.bypass >= 0.5 || (live && telemetry.bypassed >= 0.5);
+    property band: number = 16;
+    class: panel;
+    Caption { bounds: [16, 6, 216, 24]; justification: centerLeft; text: root.detail ? "SIGNAL DETAILS" : "HARMONIC SPECTRUM"; }
+    Caption { bounds: [220, 6, 156, 24]; sizePt: typeCaption; ink: palette.textMuted;
+              text: root.live ? format ("Latency %.2f ms", telemetry.latencyMs) : "—"; }
+    Caption { bounds: [396, 6, 132, 24]; sizePt: typeCaption;
+              ink: root.off || telemetry.limiter > 0 ? palette.warning : palette.triadicPhantasm;
+              text: root.off ? "Bypassed" : (! root.live ? "No data" : (telemetry.limiter > 0 ? "LIMIT" : "Live")); }
+    Component {
+        bounds: [16, 34, 512, 306]; drawing: Recess;
+        Component {
+            bounds: [0, 0, 512, 306]; visible: ! root.detail && root.live; opacity: root.off ? 0.45 : 1;
+            Component { bounds: [0, 0, 512, 112]; drawing: Slopes; a: telemetry.alpha1; b: telemetry.alpha2; c: telemetry.alpha3;
+                        lockLevel: telemetry.triadResonance; balance: telemetry.resonance; economy: root.reducedGpu; }
+            Component {
+                bounds: [0, 112, 512, 194]; drawing: Spectrum;
+                dry: telemetry.inputBands; wet: telemetry.wetBands; share: telemetry.phantomBands; hz: telemetry.bandHz;
+                selectedBand: root.band; still: root.reducedMotion; economy: root.reducedGpu;
+                wantsKeyboardFocus: true; title: format ("Spectrum band %.0f of 32", root.band + 1);
+                onPress: (e) => set (root.band, clamp (floor ((e.x - 40) / 14), 0, 31));
+                onDrag: (e) => set (root.band, clamp (floor ((e.x - 40) / 14), 0, 31));
+                onKeyPress: (e) => if (e.key == "left") { take (); set (root.band, max (0, root.band - 1)); }
+                                   else if (e.key == "right") { take (); set (root.band, min (31, root.band + 1)); }
+            }
+        }
+        Details { bounds: [0, 0, 512, 306]; visible: root.detail && root.live; }
+        Caption { bounds: [16, 128, 480, 40]; visible: ! root.live; text: "Waiting for audio"; ink: palette.textMuted; }
+    }
+}
+
+Column {
+    drawing: Chassis;
+    Header { id: header; preferredHeight: headerHeight; }
+    Row {
+        padding: spaceMd; gap: spaceMd; flexGrow: 1;
+        Component {
+            class: panel; preferredWidth: 160;
+            Caption { bounds: [8, 14, 144, 20]; text: "SOURCE"; sizePt: typeCaption; ink: palette.textMuted; }
+            Component { bounds: [12, 34, 136, 30]; drawing: SourceBadge; visible: telemetry.live; fallback: telemetry.sidechainFallback >= 0.5; }
+            Caption { bounds: [8, 36, 144, 26]; sizePt: typeValue;
+                      ink: telemetry.sidechainFallback >= 0.5 ? palette.warning : palette.triadicPhantasm;
+                      text: ! telemetry.live ? "—" : (telemetry.sidechainFallback >= 0.5 ? "SC Fallback" :
+                            (telemetry.effectiveMode == 0 ? "Self" : (telemetry.sidechainConnected >= 0.5 ? "Sidechain Live" : "SC Silent"))); }
+            Caption { bounds: [4, 64, 152, 20]; sizePt: typeCaption; ink: palette.textMuted;
+                      text: ! telemetry.live ? "—" : (telemetry.sidechainFallback >= 0.5 ? "No sidechain → Self" :
+                            (telemetry.effectiveMode == 0 ? "Main × Main × Main" : (telemetry.effectiveMode == 1 ? "Main × SC × SC" : "Main × Main × SC"))); }
+            DialCell { bounds: [8, 100, 144, 192]; caption: "Morph"; tint: palette.triadicPhantasm;
+                       diameter: knobLg; dialTop: 36; valueTop: 156; valueWidth: 120; reset: 0; amount <=> params.morph; }
+            DialCell { bounds: [8, 304, 144, 192]; caption: "Resonance"; tint: palette.triadicPhantasm;
+                       diameter: knobLg; dialTop: 36; valueTop: 156; valueWidth: 120; reset: 30; amount <=> params.resonance; }
+        }
+        Column {
+            preferredWidth: 544; gap: spaceMd;
+            Monitor { preferredHeight: 352; detail: header.detail; reducedMotion: header.reducedMotion; reducedGpu: header.reducedGpu; }
+            Component {
+                class: panel; preferredHeight: 144;
+                DialCell { bounds: [8, 6, 132, 132]; caption: "Law"; tint: palette.triadicPhantasm;
+                           dialTop: 24; valueTop: 100; valueWidth: 104; low: 1; high: 3; reset: 1; display: "%.2f"; amount <=> params.law; }
+                CutDial { bounds: [140, 6, 132, 132]; caption: "Low Cut"; low: 20; high: 2000; midpoint: 200; reset: 120; amount <=> params.low_cut_hz; }
+                DialCell { bounds: [272, 6, 132, 132]; caption: "Width"; tint: palette.triadicPhantasm;
+                           dialTop: 24; valueTop: 100; valueWidth: 104; high: 150; reset: 100; amount <=> params.width; }
+                DialCell { bounds: [404, 6, 132, 132]; caption: "Mix"; tint: palette.triadicPhantasm;
+                           dialTop: 24; valueTop: 100; valueWidth: 104; reset: 35; amount <=> params.mix; }
+            }
+        }
+        Component {
+            drawing: Levels; preferredWidth: 192;
+            Caption { bounds: [16, 12, 80, 20]; sizePt: typeCaption; ink: palette.textMuted; text: "IN"; }
+            Caption { bounds: [96, 12, 80, 20]; sizePt: typeCaption; ink: palette.textMuted; text: "OUT"; }
+            Component { bounds: [16, 36, 80, 159]; drawing: StereoMeter;
+                        valid: telemetry.live || max (telemetry.inputPeakL, telemetry.inputPeakR) > 0;
+                        leftPeak: telemetry.inputPeakL; rightPeak: telemetry.inputPeakR; framePeak: telemetry.inputPeak; }
+            Component { bounds: [96, 36, 80, 159]; drawing: StereoMeter;
+                        valid: telemetry.live || max (telemetry.outputPeakL, telemetry.outputPeakR) > 0;
+                        leftPeak: telemetry.outputPeakL; rightPeak: telemetry.outputPeakR; framePeak: telemetry.outputPeak; }
+            Caption { bounds: [16, 204, 160, 16]; text: "RMS · dBFS"; sizePt: typeCaption; ink: palette.textMuted; }
+            Caption { bounds: [16, 224, 80, 24]; sizePt: typeValue;
+                      text: ! telemetry.live ? "—" : (telemetry.inputRms > 0 ? format ("%.1f", 20 * log10 (telemetry.inputRms)) : "−∞"); }
+            Caption { bounds: [96, 224, 80, 24]; sizePt: typeValue;
+                      text: ! telemetry.live ? "—" : (telemetry.outputRms > 0 ? format ("%.1f", 20 * log10 (telemetry.outputRms)) : "−∞"); }
+            DialCell { bounds: [16, 280, 160, 192]; caption: "Output"; tint: palette.triadicPhantasm;
+                       diameter: knobLg; dialTop: 36; valueTop: 156; valueWidth: 128;
+                       low: -24; high: 12; bipolar: true; reset: 0; display: "%+.1f dB"; amount <=> params.output_db; }
+            Caption { bounds: [16, 476, 160, 20]; text: "Post mix"; sizePt: typeCaption; ink: palette.textMuted; }
+        }
+    }
+}
