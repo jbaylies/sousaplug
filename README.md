@@ -1,6 +1,6 @@
 # Sousaplug
 
-A suite of nine original real-time audio effects plugins grounded in modern mathematical research and built with the [YUP](https://github.com/kunitoki/yup) C++20 graphics and audio framework.
+A suite of nine original real-time audio effects plugins grounded in modern mathematical research and built with the [YUP](https://github.com/kunitoki/yup) C++20 graphics and audio framework, produced by Gemini 4 Neon Medium orchestrating Claude Opus 5.5 Medium for the DSP, and GPT-6.3 Astra Medium for the GUI.
 
 ## The Nine Plugins
 
